@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, protocol, shell, net } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, Notification, protocol, shell, net } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -17,6 +17,7 @@ let win: BrowserWindow | undefined;
 let splash: BrowserWindow | undefined;
 let updater: Updater;
 let mainStarting = false;
+let installerHandoff = false;
 let settings: Settings;
 let history: RecordItem[] = [];
 let workRoot: string;
@@ -30,6 +31,16 @@ let probeDone: Promise<unknown> | undefined;
 let updating = false;
 let closing = false;
 const selectedFiles = new Set<string>();
+
+function windowBackground() {
+  return nativeTheme.shouldUseDarkColors ? '#14182b' : '#f3f5fc';
+}
+
+function applyWindowTheme() {
+  for (const window of [splash, win]) {
+    if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
+  }
+}
 
 function text(input: unknown, size = 4096): string {
   if (typeof input !== 'string' || input.length > size) throw new Failure('입력값을 확인하세요.');
@@ -168,6 +179,7 @@ async function initialize() {
       item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.path === 'string' &&
       typeof item.at === 'string' && ['mp4','mp3'].includes(item.format)).slice(0, 200);
   } catch {}
+  nativeTheme.themeSource = settings.theme;
   toolsDir = app.isPackaged ? join(process.resourcesPath, 'tools') : join(app.getAppPath(), 'tools-bin');
   bin = { yt: join(toolsDir, 'yt-dlp.exe'), ffmpeg: join(toolsDir, 'ffmpeg.exe'),
     ffprobe: join(toolsDir, 'ffprobe.exe'), deno: join(toolsDir, 'deno.exe') };
@@ -178,6 +190,8 @@ async function initialize() {
   handle('theme', async (value) => {
     if (value !== 'system' && value !== 'light' && value !== 'dark') throw new Failure('테마 옵션을 확인하세요.');
     settings.theme = value;
+    nativeTheme.themeSource = value;
+    applyWindowTheme();
     await persist();
   });
   handle('folder', async () => {
@@ -248,7 +262,12 @@ async function initialize() {
   handle('apply-update', async () => {
     assertIdle();
     updating = true;
-    try { await updater.apply((win ?? splash)!, async () => { await pending; }); }
+    try {
+      await updater.apply((win ?? splash)!, async () => { await pending; }, () => {
+        installerHandoff = true;
+        app.quit();
+      });
+    }
     finally { updating = false; await showMainIfReady(); }
   }, true);
   handle('skip-update', async () => {
@@ -267,10 +286,10 @@ const webPreferences = { preload: join(__dirname, 'preload.cjs'), contextIsolati
 
 async function showMainIfReady() {
   const state = updater.snapshot();
-  if (!splash || mainStarting || state.busy || state.offer) return;
+  if (!splash || installerHandoff || mainStarting || state.busy || state.offer) return;
   mainStarting = true;
   win = new BrowserWindow({ width: 1080, height: 790, minWidth: 630, minHeight: 560, show: false,
-    autoHideMenuBar: true, icon: join(app.getAppPath(), 'dist', 'icon.ico'), backgroundColor: '#131c1a', webPreferences });
+    autoHideMenuBar: true, icon: join(app.getAppPath(), 'dist', 'icon.ico'), backgroundColor: windowBackground(), webPreferences });
   windowSecurity(win);
   try {
     await win.loadURL('mediaapp://ui/');
@@ -285,10 +304,11 @@ async function showMainIfReady() {
 
 if (!hasLock) app.quit();
 else {
+  nativeTheme.on('updated', applyWindowTheme);
   app.on('second-instance', () => { const window = splash ?? win; if (window?.isMinimized()) window.restore(); window?.show(); window?.focus(); });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', (event) => {
-    updater?.skip();
+    if (!installerHandoff) updater?.skip();
     if ((!active && !probeDone) || closing) return;
     event.preventDefault();
     closing = true;
@@ -307,11 +327,11 @@ else {
     await initialize();
     splash = new BrowserWindow({ width: 510, height: 355, show: false, resizable: false, maximizable: false,
       autoHideMenuBar: true, title: 'Media Downloader 시작', icon: join(dist, 'icon.ico'),
-      backgroundColor: settings.theme === 'dark' ? '#14201e' : '#f4f8f7', webPreferences });
+      backgroundColor: windowBackground(), webPreferences });
     windowSecurity(splash);
     splash.once('ready-to-show', () => splash?.show());
     splash.on('close', event => {
-      if (!updater.snapshot().busy) return;
+      if (installerHandoff || !updater.snapshot().busy) return;
       event.preventDefault();
       updater.skip();
     });

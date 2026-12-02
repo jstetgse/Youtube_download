@@ -7,7 +7,6 @@ const api = window.desktop;
 type Tab = 'youtube' | 'file' | 'history' | 'settings';
 const labels = { youtube: '유튜브 다운로드', file: '파일 변환', history: '다운로드 기록', settings: '설정' };
 const symbols = {
-  wave: 'M3 12h4l3-6 4 12 3-8 2 2h2',
   youtube: 'm9 6 10 6-10 6zM3 4h18v16H3z',
   file: 'M4 6h16v12H4zM8 6v12m8-12v12',
   history: 'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-5v6l3 2',
@@ -74,7 +73,7 @@ function Splash() {
     void api.applyUpdate().then(result => { if (!result.ok) setError(result.error); }).finally(() => setApplying(false));
   }
   return <main className="splash">
-    <div className="splash-brand"><span className="splash-logo"><Icon name="wave" /></span><h1>Media Downloader</h1></div>
+    <div className="splash-brand"><img className="splash-logo" src="./brand.svg" alt="" /><h1>Media Downloader</h1></div>
     <div className="splash-status" aria-live="polite">
       {updates?.offer && !updates.busy
         ? <UpdateOffer state={updates} disabled={applying} apply={apply} skip={() => { void api.skipUpdate(); }} />
@@ -181,7 +180,7 @@ function App() {
   const valid = tab === 'youtube' ? Boolean(video && (format === 'mp3' ? video.audio : video.heights.length)) : Boolean(file);
   return <div className="shell">
     <aside className="sidebar">
-      <div className="brand"><span><Icon name="wave" /></span><div>Media Downloader</div></div>
+      <div className="brand"><img src="./brand.svg" alt="" /><div>Media Downloader</div></div>
       <nav aria-label="메뉴">{(Object.keys(labels) as Tab[]).map(key =>
         <button key={key} title={labels[key]} aria-label={labels[key]} aria-current={tab === key ? 'page' : undefined} onClick={() => switchTab(key)}><Icon name={key} /><span>{labels[key]}</span></button>)}</nav>
     </aside>

@@ -129,7 +129,7 @@ export class Updater {
     }
   }
 
-  async apply(owner: BrowserWindow, beforeHandoff: () => Promise<void>) {
+  async apply(owner: BrowserWindow, beforeHandoff: () => Promise<void>, exitForInstaller: () => void) {
     const { offer } = this.state;
     const file = this.offerFile;
     if (!offer || !file || this.stop) throw new Failure('사용 가능한 업데이트가 없습니다.');
@@ -177,7 +177,7 @@ export class Updater {
         await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
         child.unref();
         handoff = true;
-        app.quit();
+        exitForInstaller();
       }
     } catch (error) {
       this.report({ notice: controller.signal.aborted ? '업데이트를 취소했습니다.' :

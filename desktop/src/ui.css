@@ -2,8 +2,7 @@
 .splash{height:100vh;display:flex;flex-direction:column;justify-content:space-between;align-items:stretch;padding:24px 32px 18px}
 .splash-brand{display:grid;justify-items:center;gap:9px;padding-top:8px}
 .splash-brand h1{font-size:1.58rem;line-height:1.2}
-.splash-logo{display:grid;place-items:center;width:64px;height:64px;border-radius:18px;background:#116c59;color:#fff;box-shadow:0 7px 20px #116c5927}
-.splash-logo svg{width:35px;height:35px}
+.splash-logo{width:72px;height:72px;filter:drop-shadow(0 7px 16px #222b6330)}
 .splash-status{min-height:94px;color:var(--muted)}
 .splash-status .muted-button{display:flex;margin:8px 0 0 auto;font-size:.83rem}
 .splash-status progress,.settings-progress progress{width:100%;margin-top:8px}
@@ -18,14 +17,38 @@
 .update-actions{justify-content:flex-end;margin-top:8px}
 .update-toggle{display:flex;align-items:center;gap:8px}
 .update-toggle input{width:16px;min-height:16px;accent-color:var(--accent)}
-:root { color-scheme:light; --bg:#f1f5f4; --panel:#fff; --rail:#e8f0ed; --fg:#172824; --muted:#526961; --line:#d5e2dd; --accent:#116c59; --weak:#e2f2ec; --on:#fff; --error:#8d332a; }
-:root[data-theme=dark] { color-scheme:dark; --bg:#131e1b; --panel:#1b2a26; --rail:#172521; --fg:#eff7f3; --muted:#b1c7bf; --line:#344d45; --accent:#8ae2c6; --weak:#25473c; --on:#112620; --error:#ffafa1; }
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#131e1b;--panel:#1b2a26;--rail:#172521;--fg:#eff7f3;--muted:#b1c7bf;--line:#344d45;--accent:#8ae2c6;--weak:#25473c;--on:#112620;--error:#ffafa1;}}
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f3f5fc, #14182b);
+  --panel: light-dark(#ffffff, #1c2239);
+  --rail: light-dark(#e8ecfa, #171c31);
+  --fg: light-dark(#192044, #eff2ff);
+  --muted: light-dark(#505a7a, #b6beda);
+  --line: light-dark(#cbd3ec, #3e4869);
+  --control-line: light-dark(#7b86ab, #7380a3);
+  --accent: light-dark(#394aa5, #aab8ff);
+  --accent-hover: light-dark(#2c3b89, #c0cbff);
+  --weak: light-dark(#dee5ff, #2e3965);
+  --on: light-dark(#ffffff, #151c42);
+  --error: light-dark(#9d332f, #ffb0af);
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+@media (forced-colors: active) {
+  :root {
+    --bg: Canvas; --panel: Canvas; --rail: Canvas; --fg: CanvasText; --muted: CanvasText;
+    --line: CanvasText; --control-line: ButtonText; --accent: Highlight; --accent-hover: Highlight;
+    --weak: Canvas; --on: HighlightText; --error: CanvasText;
+  }
+  .splash-logo { filter: none; }
+  .splash-indeterminate { border: 1px solid CanvasText; }
+  .splash-indeterminate span { forced-color-adjust: none; }
+}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 "Segoe UI","Malgun Gothic",system-ui,sans-serif}
 .shell{min-height:100vh;display:grid;grid-template-columns:218px minmax(0,1fr)}
 .sidebar{background:var(--rail);border-right:1px solid var(--line);padding:24px 12px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:750;letter-spacing:-.025em;margin:0 7px 28px;white-space:nowrap}
-.brand span{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:9px;color:var(--on);background:var(--accent)}
+.brand img{width:34px;height:34px;flex:none}
 nav{display:grid;gap:5px}
 nav button{display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:8px;text-align:left;color:var(--muted);border-left:3px solid transparent}
 nav button[aria-current]{color:var(--accent);background:var(--weak);border-left-color:var(--accent);font-weight:750}
@@ -38,13 +61,15 @@ h2{font-size:1.05rem;font-weight:700;margin-bottom:12px}
 .cards{display:grid;gap:14px}
 .card{border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:17px;min-width:0;box-shadow:0 4px 18px #00000008}
 label,legend{font-weight:650;display:block;margin-bottom:6px}
-input{min-height:39px;border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:7px 10px;width:100%;min-width:0}
+input{min-height:39px;border:1px solid var(--control-line);background:var(--bg);border-radius:7px;padding:7px 10px;width:100%;min-width:0}
 button{white-space:nowrap}
 button:enabled{cursor:pointer}
 button:disabled{opacity:.48}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .prime,.sub,.muted-button{display:inline-flex;gap:7px;align-items:center;justify-content:center;min-height:37px;padding:6px 11px;border:1px solid var(--line);border-radius:7px;font-weight:650}
 .prime{background:var(--accent);color:var(--on);border-color:transparent}
+.prime:hover:enabled{background:var(--accent-hover)}
+.sub{border-color:var(--control-line)}
 .sub[aria-pressed=true],.sub:hover:enabled,nav button:hover{color:var(--accent);background:var(--weak)}
 .sub[aria-pressed=true]{border-color:var(--accent)}
 .muted-button{border:none;color:var(--muted)}
@@ -61,11 +86,13 @@ p,.hint,.location span,.dropzone span,dt{color:var(--muted)}
 .video{display:flex;align-items:center;gap:14px;margin-top:14px}
 .video img{width:122px;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
 .video div,.record div{min-width:0;overflow-wrap:anywhere}
-.dropzone{display:grid;justify-items:center;gap:10px;padding:18px;border:1px dashed var(--line);border-radius:9px;text-align:center}
+.dropzone{display:grid;justify-items:center;gap:10px;padding:18px;border:1px dashed var(--control-line);border-radius:9px;text-align:center}
 .dropzone.dragging{border-color:var(--accent);background:var(--weak)}
 .job,.error,.notice{margin-top:14px}
-progress{display:block;width:100%;height:8px;accent-color:var(--accent);margin:7px 0}
-.error{border:1px solid var(--line);border-radius:9px;padding:10px 13px;color:var(--error)}
+progress{display:block;width:100%;height:8px;accent-color:var(--accent);margin:7px 0;overflow:hidden;border-radius:8px}
+progress::-webkit-progress-bar{background:var(--line)}
+progress::-webkit-progress-value{background:var(--accent)}
+.error{border:1px solid var(--error);border-radius:9px;padding:10px 13px;color:var(--error)}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;padding-block:8px}
 .record{padding-block:10px;border-bottom:1px solid var(--line)}
 .record:first-child{padding-top:0}
