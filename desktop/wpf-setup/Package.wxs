@@ -1,0 +1,38 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Media Downloader" Manufacturer="Media Downloader" Version="$(var.InstallerVersion)"
+           Id="MediaDownloader.Desktop.Package" Scope="perUserOrMachine" Language="1042">
+    <MediaTemplate EmbedCab="yes" />
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="이미 더 최신 버전이 설치되어 있습니다." />
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <Property Id="ADD_DESKTOP" Value="0" Secure="yes" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs"><Directory Id="INSTALLFOLDER" Name="Media Downloader Desktop" /></Directory>
+    </StandardDirectory>
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="InstallRegistration" Guid="*">
+        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\DesktopInstaller" Name="InstallFolder" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\DesktopInstaller" Name="Version" Value="$(var.InstallerVersion)" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\DesktopInstaller" Name="DesktopShortcut" Value="[ADD_DESKTOP]" Type="string" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+      </Component>
+    </DirectoryRef>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuLink" Guid="*">
+        <Shortcut Id="StartLink" Name="Media Downloader 데스크톱" Target="[INSTALLFOLDER]Media Downloader.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\DesktopInstaller" Name="StartMenuLink" Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopLink" Guid="*" Condition="ADD_DESKTOP = 1">
+        <Shortcut Id="DesktopLinkItem" Name="Media Downloader 데스크톱" Target="[INSTALLFOLDER]Media Downloader.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\DesktopInstaller" Name="DesktopLink" Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Application">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="InstallRegistration" />
+      <ComponentRef Id="StartMenuLink" />
+      <ComponentRef Id="DesktopLink" />
+    </Feature>
+  </Package>
+</Wix>

@@ -25,5 +25,11 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
+  installerHeader: build/installer-header.bmp
+  include: installer/wizard.nsh
+  installerLanguages:
+    - ko_KR
+  language: '1042'
 portable:
   artifactName: Media-Downloader-Portable.exe

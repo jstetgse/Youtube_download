@@ -1,4 +1,23 @@
 @import "tailwindcss";
+.splash{height:100vh;display:flex;flex-direction:column;justify-content:space-between;align-items:stretch;padding:24px 32px 18px}
+.splash-brand{display:grid;justify-items:center;gap:9px;padding-top:8px}
+.splash-brand h1{font-size:1.58rem;line-height:1.2}
+.splash-logo{display:grid;place-items:center;width:64px;height:64px;border-radius:18px;background:#116c59;color:#fff;box-shadow:0 7px 20px #116c5927}
+.splash-logo svg{width:35px;height:35px}
+.splash-status{min-height:94px;color:var(--muted)}
+.splash-status .muted-button{display:flex;margin:8px 0 0 auto;font-size:.83rem}
+.splash-status progress,.settings-progress progress{width:100%;margin-top:8px}
+.splash-indeterminate{overflow:hidden;height:8px;margin:8px 0 7px;border-radius:8px;background:var(--line)}
+.splash-indeterminate span{display:block;width:36%;height:100%;border-radius:inherit;background:var(--accent);animation:splash-travel 1.5s ease-in-out infinite alternate}
+@keyframes splash-travel{to{transform:translateX(180%)}}
+@media(prefers-reduced-motion:reduce){.splash-indeterminate span{animation:none;transform:translateX(88%)}}
+.update-offer{padding:10px 0 0;border-top:1px solid var(--line)}
+.update-offer strong{color:var(--fg)}
+.update-size{margin-left:12px;color:var(--muted);font-size:.82rem}
+.update-notes{white-space:pre-wrap;overflow:auto;max-height:64px;margin:4px 0;font-size:.86rem;overflow-wrap:anywhere}
+.update-actions{justify-content:flex-end;margin-top:8px}
+.update-toggle{display:flex;align-items:center;gap:8px}
+.update-toggle input{width:16px;min-height:16px;accent-color:var(--accent)}
 :root { color-scheme:light; --bg:#f1f5f4; --panel:#fff; --rail:#e8f0ed; --fg:#172824; --muted:#526961; --line:#d5e2dd; --accent:#116c59; --weak:#e2f2ec; --on:#fff; --error:#8d332a; }
 :root[data-theme=dark] { color-scheme:dark; --bg:#131e1b; --panel:#1b2a26; --rail:#172521; --fg:#eff7f3; --muted:#b1c7bf; --line:#344d45; --accent:#8ae2c6; --weak:#25473c; --on:#112620; --error:#ffafa1; }
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#131e1b;--panel:#1b2a26;--rail:#172521;--fg:#eff7f3;--muted:#b1c7bf;--line:#344d45;--accent:#8ae2c6;--weak:#25473c;--on:#112620;--error:#ffafa1;}}

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Desktop, Job } from './types';
+import type { Desktop, Job, UpdateState } from './types';
 
 const api: Desktop = {
   state: () => ipcRenderer.invoke('state'),
@@ -14,8 +14,16 @@ const api: Desktop = {
   cancel: () => ipcRenderer.invoke('cancel'),
   reveal: (id) => ipcRenderer.invoke('reveal', id),
   remove: (id) => ipcRenderer.invoke('remove', id),
-  versions: () => ipcRenderer.invoke('versions'),
-  update: () => ipcRenderer.invoke('update'),
+  updateState: () => ipcRenderer.invoke('update-state'),
+  updatePreferences: (value) => ipcRenderer.invoke('update-preferences', value),
+  checkUpdates: () => ipcRenderer.invoke('check-updates'),
+  applyUpdate: () => ipcRenderer.invoke('apply-update'),
+  skipUpdate: () => ipcRenderer.invoke('skip-update'),
+  onUpdate(callback) {
+    const listener = (_: unknown, state: UpdateState) => callback(state);
+    ipcRenderer.on('update-status', listener);
+    return () => ipcRenderer.removeListener('update-status', listener);
+  },
   onJob(callback) {
     const listener = (_: unknown, job: Job) => callback(job);
     ipcRenderer.on('job', listener);

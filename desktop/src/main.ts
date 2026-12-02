@@ -4,15 +4,19 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { canonical, compareVersions, digest, Failure, inspect, localFile, run, updateYt } from './tools';
+import { canonical, compareVersions, digest, Failure, inspect, localFile, run } from './tools';
 import { freeSpace, publish, qualities, render, type Binaries } from './media';
-import type { Job, JobInput, RecordItem, Reply, Settings } from './types';
+import { Updater } from './updater';
+import type { Job, JobInput, RecordItem, Reply, Settings, UpdateState } from './types';
 
 const id = 'com.mediadownloader.desktop';
 app.setAppUserModelId(id);
 protocol.registerSchemesAsPrivileged([{ scheme: 'mediaapp', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 const hasLock = app.requestSingleInstanceLock();
 let win: BrowserWindow | undefined;
+let splash: BrowserWindow | undefined;
+let updater: Updater;
+let mainStarting = false;
 let settings: Settings;
 let history: RecordItem[] = [];
 let workRoot: string;
@@ -42,10 +46,11 @@ function persist() {
   return save;
 }
 
-function handle<T>(name: string, execute: (input: unknown) => T | Promise<T>) {
+function handle<T>(name: string, execute: (input: unknown) => T | Promise<T>, allowSplash = false) {
   ipcMain.handle(name, async (event: IpcMainInvokeEvent, input: unknown): Promise<Reply<T>> => {
     const frame = event.senderFrame;
-    if (!win || event.sender !== win.webContents || frame !== win.webContents.mainFrame || !frame.url.startsWith('mediaapp://ui/')) {
+    const owner = [win, allowSplash ? splash : undefined].find(window => window?.webContents === event.sender);
+    if (!owner || frame !== owner.webContents.mainFrame || !frame.url.startsWith('mediaapp://ui/')) {
       return { ok: false, error: '요청 권한이 없습니다.' };
     }
     try { return { ok: true, value: await execute(input) }; }
@@ -121,23 +126,26 @@ async function start(value: unknown) {
   active = { stop, done };
 }
 
-async function chooseUpdated() {
-  const versionTimeout = () => AbortSignal.timeout(10000);
+async function chooseUpdated(signal: AbortSignal) {
   const folder = join(app.getPath('userData'), 'updates');
-  const bundled = (await run(bin.yt, ['--version'], versionTimeout())).trim();
+  const bundledFile = join(toolsDir, 'yt-dlp.exe');
+  bin.yt = bundledFile;
+  const bundled = (await run(bundledFile, ['--version'], signal).catch(() => '')).trim();
   const names = await readdir(folder).catch(() => []);
   for (const version of names.filter((name) => /^\d{4}\.\d{2}\.\d{2}(?:\.\d+)?$/.test(name))
-    .sort((a, b) => compareVersions(b, a))) {
-    if (compareVersions(version, bundled) <= 0) break;
+    .sort((a, b) => compareVersions(b, a)).slice(0, 3)) {
+    signal.throwIfAborted();
+    if (bundled && compareVersions(version, bundled) <= 0) break;
     const file = join(folder, version, 'yt-dlp.exe');
     try {
       const expected = await readFile(join(folder, version, 'sha256'), 'utf8');
-      if (await digest(file) === expected && (await run(file, ['--version'], versionTimeout())).trim() === version) {
+      if (await digest(file, signal) === expected && (await run(file, ['--version'], signal)).trim() === version) {
         bin.yt = file;
-        break;
+        return version;
       }
     } catch {}
   }
+  return bundled || '실행할 수 없음';
 }
 
 async function initialize() {
@@ -147,13 +155,15 @@ async function initialize() {
   await rm(workRoot, { recursive: true, force: true, maxRetries: 2 });
   await mkdir(workRoot, { recursive: true });
   statePath = join(dataDir, 'settings.json');
-  settings = { folder: app.getPath('downloads'), theme: 'system' };
+  settings = { folder: app.getPath('downloads'), theme: 'system', checkAppUpdates: true, autoUpdateYt: true };
   try {
     const saved = JSON.parse(await readFile(statePath, 'utf8'));
     if (typeof saved.settings?.folder === 'string' && (await stat(saved.settings.folder).catch(() => null))?.isDirectory()) {
       settings.folder = saved.settings.folder;
     }
     if (['light', 'dark', 'system'].includes(saved.settings?.theme)) settings.theme = saved.settings.theme;
+    if (typeof saved.settings?.checkAppUpdates === 'boolean') settings.checkAppUpdates = saved.settings.checkAppUpdates;
+    if (typeof saved.settings?.autoUpdateYt === 'boolean') settings.autoUpdateYt = saved.settings.autoUpdateYt;
     if (Array.isArray(saved.history)) history = saved.history.filter((item: RecordItem) =>
       item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.path === 'string' &&
       typeof item.at === 'string' && ['mp4','mp3'].includes(item.format)).slice(0, 200);
@@ -161,7 +171,9 @@ async function initialize() {
   toolsDir = app.isPackaged ? join(process.resourcesPath, 'tools') : join(app.getAppPath(), 'tools-bin');
   bin = { yt: join(toolsDir, 'yt-dlp.exe'), ffmpeg: join(toolsDir, 'ffmpeg.exe'),
     ffprobe: join(toolsDir, 'ffprobe.exe'), deno: join(toolsDir, 'deno.exe') };
-  await chooseUpdated().catch(() => {});
+  updater = new Updater(bin, settings, (state: UpdateState) => {
+    for (const window of [splash, win]) if (window && !window.isDestroyed()) window.webContents.send('update-status', state);
+  });
   handle('state', () => ({ settings, history }));
   handle('theme', async (value) => {
     if (value !== 'system' && value !== 'light' && value !== 'dark') throw new Failure('테마 옵션을 확인하세요.');
@@ -217,31 +229,66 @@ async function initialize() {
     history = history.filter((entry) => entry.id !== text(value, 64));
     await persist();
   });
-  handle('versions', async () => {
-    const versions: Record<string, string> = { 앱: app.getVersion() };
-    await Promise.all(([['yt-dlp', bin.yt, '--version'], ['FFmpeg', bin.ffmpeg, '-version'],
-      ['FFprobe', bin.ffprobe, '-version'], ['Deno', bin.deno, '--version']]).map(async ([name, file, flag]) => {
-      versions[name] = (await run(file, [flag], AbortSignal.timeout(8000)).catch(() => '실행할 수 없음')).split(/\r?\n/)[0];
-    }));
-    return versions;
+  handle('update-state', () => updater.snapshot(), true);
+  handle('update-preferences', async (value) => {
+    const next = value as Partial<Settings> | undefined;
+    if (typeof next?.checkAppUpdates !== 'boolean' || typeof next.autoUpdateYt !== 'boolean') {
+      throw new Failure('업데이트 설정을 확인하세요.');
+    }
+    settings.checkAppUpdates = next.checkAppUpdates;
+    settings.autoUpdateYt = next.autoUpdateYt;
+    await persist();
   });
-  handle('update', async () => {
+  handle('check-updates', async () => {
     assertIdle();
     updating = true;
-    try {
-      const current = (await run(bin.yt, ['--version'], AbortSignal.timeout(8000))).trim();
-      const updated = await updateYt(current, join(dataDir, 'updates'));
-      if (updated.path) bin.yt = updated.path;
-      return updated.path ? 'yt-dlp ' + updated.version + ' 업데이트 완료' : '최신 버전입니다 · ' + current;
-    } finally { updating = false; }
+    try { await updater.check(true, chooseUpdated); }
+    finally { updating = false; }
   });
+  handle('apply-update', async () => {
+    assertIdle();
+    updating = true;
+    try { await updater.apply((win ?? splash)!, async () => { await pending; }); }
+    finally { updating = false; await showMainIfReady(); }
+  }, true);
+  handle('skip-update', async () => {
+    if (updater.snapshot().busy) updater.skip();
+    else { updater.dismiss(); await showMainIfReady(); }
+  }, true);
+}
+
+function windowSecurity(window: BrowserWindow) {
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.session.setPermissionRequestHandler((_web, _permission, callback) => callback(false));
+}
+
+const webPreferences = { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false };
+
+async function showMainIfReady() {
+  const state = updater.snapshot();
+  if (!splash || mainStarting || state.busy || state.offer) return;
+  mainStarting = true;
+  win = new BrowserWindow({ width: 1080, height: 790, minWidth: 630, minHeight: 560, show: false,
+    autoHideMenuBar: true, icon: join(app.getAppPath(), 'dist', 'icon.ico'), backgroundColor: '#131c1a', webPreferences });
+  windowSecurity(win);
+  try {
+    await win.loadURL('mediaapp://ui/');
+    win.show();
+    splash.destroy();
+    splash = undefined;
+  } catch {
+    dialog.showErrorBox('Media Downloader', '프로그램 화면을 열 수 없습니다.');
+    app.quit();
+  }
 }
 
 if (!hasLock) app.quit();
 else {
-  app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.show(); win?.focus(); });
+  app.on('second-instance', () => { const window = splash ?? win; if (window?.isMinimized()) window.restore(); window?.show(); window?.focus(); });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', (event) => {
+    updater?.skip();
     if ((!active && !probeDone) || closing) return;
     event.preventDefault();
     closing = true;
@@ -250,7 +297,6 @@ else {
     void Promise.allSettled([active?.done, probeDone]).then(() => app.quit());
   });
   void app.whenReady().then(async () => {
-    await initialize();
     const dist = join(app.getAppPath(), 'dist');
     protocol.handle('mediaapp', (request) => {
       const url = new URL(request.url);
@@ -258,13 +304,21 @@ else {
       if (url.hostname !== 'ui' || !path.startsWith(dist + sep)) return new Response(null, { status: 404 });
       return net.fetch(pathToFileURL(path).toString());
     });
-    win = new BrowserWindow({ width: 1080, height: 790, minWidth: 630, minHeight: 560, autoHideMenuBar: true,
-      icon: join(dist, 'icon.ico'), backgroundColor: '#131c1a', webPreferences: {
-        preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
-      } });
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.webContents.on('will-navigate', (event) => event.preventDefault());
-    win.webContents.session.setPermissionRequestHandler((_web, _permission, callback) => callback(false));
-    await win.loadURL('mediaapp://ui/');
+    await initialize();
+    splash = new BrowserWindow({ width: 510, height: 355, show: false, resizable: false, maximizable: false,
+      autoHideMenuBar: true, title: 'Media Downloader 시작', icon: join(dist, 'icon.ico'),
+      backgroundColor: settings.theme === 'dark' ? '#14201e' : '#f4f8f7', webPreferences });
+    windowSecurity(splash);
+    splash.once('ready-to-show', () => splash?.show());
+    splash.on('close', event => {
+      if (!updater.snapshot().busy) return;
+      event.preventDefault();
+      updater.skip();
+    });
+    await splash.loadURL('mediaapp://ui/?splash');
+    const outcome = process.argv.find(arg => /^--md-update-result=(success|failed)$/.test(arg))?.split('=')[1];
+    await updater.cleanStaging();
+    await updater.check(false, chooseUpdated, outcome);
+    await showMainIfReady();
   }).catch(() => { dialog.showErrorBox('Media Downloader', '프로그램 데이터를 초기화할 수 없습니다.'); app.quit(); });
 }
