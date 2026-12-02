@@ -1,0 +1,7 @@
+yt-dlp 2026.11.23: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23
+Source including EJS references: https://github.com/yt-dlp/yt-dlp/tree/2026.11.23
+Deno v2.9.8: https://github.com/denoland/deno/releases/tag/v2.9.8
+Source: https://github.com/denoland/deno/tree/v2.9.8
+FFmpeg / FFprobe 9.1: https://github.com/GyanD/codexffmpeg/releases/tag/9.1
+Matched source and dependency build information: https://www.gyan.dev/ffmpeg/builds/
+FFmpeg upstream source: https://github.com/FFmpeg/FFmpeg/tree/n9.1

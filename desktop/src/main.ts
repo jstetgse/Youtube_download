@@ -1,0 +1,270 @@
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, protocol, shell, net } from 'electron';
+import type { IpcMainInvokeEvent } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, extname, join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { canonical, compareVersions, digest, Failure, inspect, localFile, run, updateYt } from './tools';
+import { freeSpace, publish, qualities, render, type Binaries } from './media';
+import type { Job, JobInput, RecordItem, Reply, Settings } from './types';
+
+const id = 'com.mediadownloader.desktop';
+app.setAppUserModelId(id);
+protocol.registerSchemesAsPrivileged([{ scheme: 'mediaapp', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+const hasLock = app.requestSingleInstanceLock();
+let win: BrowserWindow | undefined;
+let settings: Settings;
+let history: RecordItem[] = [];
+let workRoot: string;
+let statePath: string;
+let toolsDir: string;
+let bin: Binaries;
+let pending: Promise<void> = Promise.resolve();
+let active: { stop: AbortController; done: Promise<void> } | undefined;
+let probing: AbortController | undefined;
+let probeDone: Promise<unknown> | undefined;
+let updating = false;
+let closing = false;
+const selectedFiles = new Set<string>();
+
+function text(input: unknown, size = 4096): string {
+  if (typeof input !== 'string' || input.length > size) throw new Failure('입력값을 확인하세요.');
+  return input;
+}
+
+function persist() {
+  const data = JSON.stringify({ settings, history }, null, 2);
+  const save = pending.catch(() => {}).then(async () => {
+    await writeFile(statePath + '.partial', data, 'utf8');
+    await rename(statePath + '.partial', statePath);
+  });
+  pending = save;
+  return save;
+}
+
+function handle<T>(name: string, execute: (input: unknown) => T | Promise<T>) {
+  ipcMain.handle(name, async (event: IpcMainInvokeEvent, input: unknown): Promise<Reply<T>> => {
+    const frame = event.senderFrame;
+    if (!win || event.sender !== win.webContents || frame !== win.webContents.mainFrame || !frame.url.startsWith('mediaapp://ui/')) {
+      return { ok: false, error: '요청 권한이 없습니다.' };
+    }
+    try { return { ok: true, value: await execute(input) }; }
+    catch (error) {
+      return error instanceof Failure ? { ok: false, error: error.message, detail: error.detail }
+        : { ok: false, error: '작업을 처리하지 못했습니다.', detail: (error as NodeJS.ErrnoException)?.code ?? '입력 또는 도구 실행 오류' };
+    }
+  });
+}
+
+function assertIdle() {
+  if (active || probing || updating || closing) throw new Failure('다른 작업이 진행 중입니다.');
+}
+
+async function start(value: unknown) {
+  assertIdle();
+  if (!value || typeof value !== 'object') throw new Failure('변환 입력을 확인하세요.');
+  const { source, input, name, format, quality, mode, gpu } = value as JobInput;
+  if ((source !== 'file' && source !== 'youtube') || (format !== 'mp4' && format !== 'mp3') ||
+      !qualities[format].includes(quality) || (format === 'mp4' && (source === 'file' ? quality === 'best' : quality === 'original'))) {
+    throw new Failure('지원되는 형식과 품질을 선택하세요.');
+  }
+  if ((mode !== undefined && mode !== 'original' && mode !== 'compatible') ||
+      (gpu !== undefined && typeof gpu !== 'boolean')) throw new Failure('MP4 처리 방식을 확인하세요.');
+  text(input);
+  text(name, 180);
+  if (source === 'youtube') canonical(input);
+  else if (!selectedFiles.has(input)) throw new Failure('파일 선택 창 또는 드래그 앤 드롭으로 파일을 선택하세요.');
+  const stop = new AbortController();
+  const work = join(workRoot, randomUUID());
+  const folder = settings.folder;
+  const started = Date.now();
+  const binaries = { ...bin };
+  let state: Job = { phase: 'preparing', progress: null, elapsed: 0, eta: null, speed: '' };
+  const report = (update: Partial<Job>) => {
+    state = { ...state, ...update, elapsed: (Date.now() - started) / 1000 };
+    if (win && !win.isDestroyed()) win.webContents.send('job', state);
+  };
+  const done = (async () => {
+    let checking = false;
+    const ticker = setInterval(() => {
+      report({});
+      if (checking || stop.signal.aborted) return;
+      checking = true;
+      void Promise.all([freeSpace(workRoot), freeSpace(folder)]).catch(() => stop.abort(new Failure('저장 공간을 확인하세요.')))
+        .finally(() => { checking = false; });
+    }, 1000);
+    try {
+      report({});
+      if (source === 'file') await localFile(input);
+      await Promise.all([freeSpace(workRoot), freeSpace(folder)]);
+      await mkdir(work, { recursive: true });
+      const result = await render({ source, input, format, quality, name, mode, gpu }, binaries, work, report, stop.signal);
+      report({ phase: 'saving', progress: null, eta: null, speed: '' });
+      const saved = await publish(result, folder, name || (source === 'file' ? basename(input, extname(input)) : canonical(input).id), format, stop.signal);
+      const item = { ...saved, format, id: randomUUID(), at: new Date().toISOString() };
+      history = [item, ...history].slice(0, 200);
+      const note = await persist().then(() => undefined, () => '파일을 저장했지만 작업 기록을 기록할 수 없습니다.');
+      report({ phase: 'done', progress: 100, eta: 0, item, error: note });
+      if (Notification.isSupported()) new Notification({ title: 'Media Downloader · 저장 완료', body: item.name,
+        icon: join(app.getAppPath(), 'dist', 'icon.ico') }).show();
+    } catch (error) {
+      const problem = stop.signal.aborted ? stop.signal.reason : error;
+      report({ phase: stop.signal.aborted && !problem ? 'cancelled' : 'failed', progress: null, eta: null, speed: '',
+        error: problem instanceof Failure ? problem.message : stop.signal.aborted ? '작업을 취소했습니다.' : '미디어 작업을 완료하지 못했습니다.',
+        detail: problem instanceof Failure ? problem.detail : (problem as NodeJS.ErrnoException)?.code });
+      if (stop.signal.aborted && problem?.name === 'AbortError') report({ phase: 'cancelled' });
+    } finally {
+      clearInterval(ticker);
+      await rm(work, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    }
+  })().finally(() => { active = undefined; });
+  active = { stop, done };
+}
+
+async function chooseUpdated() {
+  const versionTimeout = () => AbortSignal.timeout(10000);
+  const folder = join(app.getPath('userData'), 'updates');
+  const bundled = (await run(bin.yt, ['--version'], versionTimeout())).trim();
+  const names = await readdir(folder).catch(() => []);
+  for (const version of names.filter((name) => /^\d{4}\.\d{2}\.\d{2}(?:\.\d+)?$/.test(name))
+    .sort((a, b) => compareVersions(b, a))) {
+    if (compareVersions(version, bundled) <= 0) break;
+    const file = join(folder, version, 'yt-dlp.exe');
+    try {
+      const expected = await readFile(join(folder, version, 'sha256'), 'utf8');
+      if (await digest(file) === expected && (await run(file, ['--version'], versionTimeout())).trim() === version) {
+        bin.yt = file;
+        break;
+      }
+    } catch {}
+  }
+}
+
+async function initialize() {
+  const dataDir = app.getPath('userData');
+  await mkdir(dataDir, { recursive: true });
+  workRoot = join(dataDir, 'media-work');
+  await rm(workRoot, { recursive: true, force: true, maxRetries: 2 });
+  await mkdir(workRoot, { recursive: true });
+  statePath = join(dataDir, 'settings.json');
+  settings = { folder: app.getPath('downloads'), theme: 'system' };
+  try {
+    const saved = JSON.parse(await readFile(statePath, 'utf8'));
+    if (typeof saved.settings?.folder === 'string' && (await stat(saved.settings.folder).catch(() => null))?.isDirectory()) {
+      settings.folder = saved.settings.folder;
+    }
+    if (['light', 'dark', 'system'].includes(saved.settings?.theme)) settings.theme = saved.settings.theme;
+    if (Array.isArray(saved.history)) history = saved.history.filter((item: RecordItem) =>
+      item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.path === 'string' &&
+      typeof item.at === 'string' && ['mp4','mp3'].includes(item.format)).slice(0, 200);
+  } catch {}
+  toolsDir = app.isPackaged ? join(process.resourcesPath, 'tools') : join(app.getAppPath(), 'tools-bin');
+  bin = { yt: join(toolsDir, 'yt-dlp.exe'), ffmpeg: join(toolsDir, 'ffmpeg.exe'),
+    ffprobe: join(toolsDir, 'ffprobe.exe'), deno: join(toolsDir, 'deno.exe') };
+  await chooseUpdated().catch(() => {});
+  handle('state', () => ({ settings, history }));
+  handle('theme', async (value) => {
+    if (value !== 'system' && value !== 'light' && value !== 'dark') throw new Failure('테마 옵션을 확인하세요.');
+    settings.theme = value;
+    await persist();
+  });
+  handle('folder', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.folder });
+    if (canceled) return;
+    settings.folder = filePaths[0];
+    await persist();
+    return filePaths[0];
+  });
+  handle('file', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win!, { properties: ['openFile'] });
+    if (canceled) return;
+    const path = await localFile(filePaths[0]);
+    selectedFiles.add(path);
+    return path;
+  });
+  handle('drop', async (value) => {
+    const path = await localFile(text(value));
+    selectedFiles.add(path);
+    return path;
+  });
+  handle('paste', async () => (await clipboard.readText()).trim().slice(0, 2048));
+  handle('copy', (value) => clipboard.writeText(text(value, 4000)));
+  handle('inspect', async (value) => {
+    assertIdle();
+    const url = text(value, 2048);
+    const stop = new AbortController();
+    probing = stop;
+    const task = inspect(url, bin.yt, bin.deno, AbortSignal.any([stop.signal, AbortSignal.timeout(35000)]));
+    probeDone = task;
+    try { return (await task).video; }
+    catch (error) {
+      if (error instanceof Failure) throw error;
+      throw new Failure(stop.signal.aborted ? '분석을 취소했습니다.' : '영상 정보를 읽을 수 없습니다.');
+    } finally { probing = undefined; probeDone = undefined; }
+  });
+  handle('start', start);
+  handle('cancel', async () => {
+    probing?.abort();
+    active?.stop.abort();
+    await active?.done;
+  });
+  handle('reveal', async (value) => {
+    const item = history.find((entry) => entry.id === text(value, 64));
+    if (!item || !(await stat(item.path).catch(() => null))?.isFile()) throw new Failure('저장된 파일을 찾을 수 없습니다.');
+    shell.showItemInFolder(item.path);
+  });
+  handle('remove', async (value) => {
+    history = history.filter((entry) => entry.id !== text(value, 64));
+    await persist();
+  });
+  handle('versions', async () => {
+    const versions: Record<string, string> = { 앱: app.getVersion() };
+    await Promise.all(([['yt-dlp', bin.yt, '--version'], ['FFmpeg', bin.ffmpeg, '-version'],
+      ['FFprobe', bin.ffprobe, '-version'], ['Deno', bin.deno, '--version']]).map(async ([name, file, flag]) => {
+      versions[name] = (await run(file, [flag], AbortSignal.timeout(8000)).catch(() => '실행할 수 없음')).split(/\r?\n/)[0];
+    }));
+    return versions;
+  });
+  handle('update', async () => {
+    assertIdle();
+    updating = true;
+    try {
+      const current = (await run(bin.yt, ['--version'], AbortSignal.timeout(8000))).trim();
+      const updated = await updateYt(current, join(dataDir, 'updates'));
+      if (updated.path) bin.yt = updated.path;
+      return updated.path ? 'yt-dlp ' + updated.version + ' 업데이트 완료' : '최신 버전입니다 · ' + current;
+    } finally { updating = false; }
+  });
+}
+
+if (!hasLock) app.quit();
+else {
+  app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.show(); win?.focus(); });
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', (event) => {
+    if ((!active && !probeDone) || closing) return;
+    event.preventDefault();
+    closing = true;
+    active?.stop.abort();
+    probing?.abort();
+    void Promise.allSettled([active?.done, probeDone]).then(() => app.quit());
+  });
+  void app.whenReady().then(async () => {
+    await initialize();
+    const dist = join(app.getAppPath(), 'dist');
+    protocol.handle('mediaapp', (request) => {
+      const url = new URL(request.url);
+      const path = resolve(dist, '.' + decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname));
+      if (url.hostname !== 'ui' || !path.startsWith(dist + sep)) return new Response(null, { status: 404 });
+      return net.fetch(pathToFileURL(path).toString());
+    });
+    win = new BrowserWindow({ width: 1080, height: 790, minWidth: 630, minHeight: 560, autoHideMenuBar: true,
+      icon: join(dist, 'icon.ico'), backgroundColor: '#131c1a', webPreferences: {
+        preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
+      } });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (event) => event.preventDefault());
+    win.webContents.session.setPermissionRequestHandler((_web, _permission, callback) => callback(false));
+    await win.loadURL('mediaapp://ui/');
+  }).catch(() => { dialog.showErrorBox('Media Downloader', '프로그램 데이터를 초기화할 수 없습니다.'); app.quit(); });
+}

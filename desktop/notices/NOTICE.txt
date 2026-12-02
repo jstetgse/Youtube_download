@@ -1,0 +1,6 @@
+Media Downloader bundles Electron (MIT and Chromium third-party licenses),
+yt-dlp and its Windows executable dependencies, Deno, and FFmpeg/FFprobe.
+See bundled/ for tool license texts and release/source references.
+Electron's LICENSE.electron.txt and LICENSES.chromium.html ship with Electron.
+FFmpeg binaries are distributed under GPL terms as stated by the selected build.
+The tool executables run as separate processes and retain their own licenses.

@@ -1,0 +1,57 @@
+@import "tailwindcss";
+:root { color-scheme:light; --bg:#f1f5f4; --panel:#fff; --rail:#e8f0ed; --fg:#172824; --muted:#526961; --line:#d5e2dd; --accent:#116c59; --weak:#e2f2ec; --on:#fff; --error:#8d332a; }
+:root[data-theme=dark] { color-scheme:dark; --bg:#131e1b; --panel:#1b2a26; --rail:#172521; --fg:#eff7f3; --muted:#b1c7bf; --line:#344d45; --accent:#8ae2c6; --weak:#25473c; --on:#112620; --error:#ffafa1; }
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#131e1b;--panel:#1b2a26;--rail:#172521;--fg:#eff7f3;--muted:#b1c7bf;--line:#344d45;--accent:#8ae2c6;--weak:#25473c;--on:#112620;--error:#ffafa1;}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 "Segoe UI","Malgun Gothic",system-ui,sans-serif}
+.shell{min-height:100vh;display:grid;grid-template-columns:218px minmax(0,1fr)}
+.sidebar{background:var(--rail);border-right:1px solid var(--line);padding:24px 12px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:750;letter-spacing:-.025em;margin:0 7px 28px;white-space:nowrap}
+.brand span{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:9px;color:var(--on);background:var(--accent)}
+nav{display:grid;gap:5px}
+nav button{display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:8px;text-align:left;color:var(--muted);border-left:3px solid transparent}
+nav button[aria-current]{color:var(--accent);background:var(--weak);border-left-color:var(--accent);font-weight:750}
+main{padding:24px clamp(15px,4vw,44px);max-width:1100px;width:100%;min-width:0}
+header,.row,.record{display:flex;align-items:center;gap:8px}
+header,.between{justify-content:space-between}
+header{margin-bottom:17px;min-height:41px}
+h1{font-size:clamp(1.55rem,3.2vw,2.2rem);font-weight:750;letter-spacing:-.045em}
+h2{font-size:1.05rem;font-weight:700;margin-bottom:12px}
+.cards{display:grid;gap:14px}
+.card{border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:17px;min-width:0;box-shadow:0 4px 18px #00000008}
+label,legend{font-weight:650;display:block;margin-bottom:6px}
+input{min-height:39px;border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:7px 10px;width:100%;min-width:0}
+button{white-space:nowrap}
+button:enabled{cursor:pointer}
+button:disabled{opacity:.48}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.prime,.sub,.muted-button{display:inline-flex;gap:7px;align-items:center;justify-content:center;min-height:37px;padding:6px 11px;border:1px solid var(--line);border-radius:7px;font-weight:650}
+.prime{background:var(--accent);color:var(--on);border-color:transparent}
+.sub[aria-pressed=true],.sub:hover:enabled,nav button:hover{color:var(--accent);background:var(--weak)}
+.sub[aria-pressed=true]{border-color:var(--accent)}
+.muted-button{border:none;color:var(--muted)}
+.hint{margin-top:12px}
+p,.hint,.location span,.dropzone span,dt{color:var(--muted)}
+.pills{display:flex;gap:6px;flex-wrap:wrap}
+.options{display:grid;gap:8px}
+.options fieldset{margin-bottom:6px}
+.mode-note{margin-top:7px}
+.gpu-option{display:flex;align-items:center;gap:7px;margin-top:7px}
+.gpu-option input{min-height:0;width:auto;accent-color:var(--accent)}
+.location span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wide{margin-top:5px}
+.video{display:flex;align-items:center;gap:14px;margin-top:14px}
+.video img{width:122px;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
+.video div,.record div{min-width:0;overflow-wrap:anywhere}
+.dropzone{display:grid;justify-items:center;gap:10px;padding:18px;border:1px dashed var(--line);border-radius:9px;text-align:center}
+.dropzone.dragging{border-color:var(--accent);background:var(--weak)}
+.job,.error,.notice{margin-top:14px}
+progress{display:block;width:100%;height:8px;accent-color:var(--accent);margin:7px 0}
+.error{border:1px solid var(--line);border-radius:9px;padding:10px 13px;color:var(--error)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding-block:8px}
+.record{padding-block:10px;border-bottom:1px solid var(--line)}
+.record:first-child{padding-top:0}
+.record:last-child{border-bottom:0;padding-bottom:0}
+.record div{flex:1}
+dl div{display:grid;grid-template-columns:75px 1fr;gap:8px;margin-bottom:8px}
+dd{overflow-wrap:anywhere}
+@media(max-width:780px){.shell{grid-template-columns:58px minmax(0,1fr)}.sidebar{padding:20px 5px}.brand{margin-left:7px}.brand div,nav button span{display:none}nav button{padding:10px 11px}}

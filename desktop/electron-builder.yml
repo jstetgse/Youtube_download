@@ -1,0 +1,29 @@
+appId: com.mediadownloader.desktop
+productName: Media Downloader
+directories:
+  output: release
+files:
+  - build/main.cjs
+  - build/preload.cjs
+  - dist/**
+  - package.json
+extraResources:
+  - from: tools-bin
+    to: tools
+  - from: notices
+    to: notices
+win:
+  icon: assets/icon.ico
+  signExecutable: false
+  target:
+    - nsis
+    - portable
+nsis:
+  artifactName: Media-Downloader-Setup.exe
+  oneClick: false
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  installerIcon: assets/icon.ico
+portable:
+  artifactName: Media-Downloader-Portable.exe
