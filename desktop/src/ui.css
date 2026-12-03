@@ -62,6 +62,7 @@ h2{font-size:1.05rem;font-weight:700;margin-bottom:12px}
 .card{border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:17px;min-width:0;box-shadow:0 4px 18px #00000008}
 label,legend{font-weight:650;display:block;margin-bottom:6px}
 input{min-height:39px;border:1px solid var(--control-line);background:var(--bg);border-radius:7px;padding:7px 10px;width:100%;min-width:0}
+input::placeholder{color:var(--muted);opacity:1}
 button{white-space:nowrap}
 button:enabled{cursor:pointer}
 button:disabled{opacity:.48}

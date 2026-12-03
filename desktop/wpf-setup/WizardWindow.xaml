@@ -35,14 +35,17 @@
             <TextBlock Text="설치 위치" Style="{StaticResource Caption}"/>
             <DockPanel LastChildFill="True">
               <Button x:Name="Browse" DockPanel.Dock="Right" Content="찾아보기" Click="BrowseClick" Margin="8,0,0,0" Padding="14,4"/>
-              <TextBox x:Name="Folder" AutomationProperties.Name="설치 위치" VerticalContentAlignment="Center"/>
+              <TextBox x:Name="Folder" AutomationProperties.Name="설치 위치" VerticalContentAlignment="Center"
+                       BorderBrush="{DynamicResource SetupControlBorder}" SelectionBrush="{DynamicResource SetupAccent}"
+                       SelectionTextBrush="{DynamicResource SetupOnAccent}"/>
             </DockPanel>
             <CheckBox x:Name="DesktopShortcut" Content="바탕화면에 바로가기 만들기" Margin="0,13,0,0"/>
             <CheckBox x:Name="AllUsers" Content="이 PC의 모든 사용자에게 설치" Margin="0,5,0,0" Click="ScopeClick"/>
           </StackPanel>
         </Border>
         <StackPanel x:Name="ProgressArea" Visibility="Collapsed">
-          <ProgressBar x:Name="ProgressBar" Height="7" Minimum="0" Maximum="100" Foreground="{DynamicResource SetupAccent}" AutomationProperties.Name="설치 진행률"/>
+          <ProgressBar x:Name="ProgressBar" Height="7" Minimum="0" Maximum="100"
+                       Foreground="{DynamicResource SetupAccent}" Background="{DynamicResource SetupTrack}" AutomationProperties.Name="설치 진행률"/>
           <Grid Margin="0,9,0,0">
             <TextBlock x:Name="Status" Style="{StaticResource Muted}"/>
             <TextBlock x:Name="Percent" HorizontalAlignment="Right" FontWeight="SemiBold"/>

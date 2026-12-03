@@ -216,20 +216,49 @@ public partial class WizardWindow : Window
         var dark = choice == 2 || choice == 0 &&
             Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
                 "AppsUseLightTheme", 1) is 0;
+        var highContrast = SystemParameters.HighContrast;
 #pragma warning disable WPF0001
-        Application.Current.ThemeMode = choice switch { 1 => ThemeMode.Light, 2 => ThemeMode.Dark, _ => ThemeMode.System };
+        Application.Current.ThemeMode = highContrast ? ThemeMode.System :
+            choice switch { 1 => ThemeMode.Light, 2 => ThemeMode.Dark, _ => ThemeMode.System };
 #pragma warning restore WPF0001
-        SetColors(dark);
+        SetColors(dark, highContrast);
     }
-    private void SetColors(bool dark)
+    private void SetColors(bool dark, bool highContrast)
     {
-        Resources["SetupBackground"] = Brush(dark ? "#141D1B" : "#F5F8F7");
-        Resources["SetupForeground"] = Brush(dark ? "#F0F7F4" : "#152723");
-        Resources["SetupMuted"] = Brush(dark ? "#AEC2BC" : "#506660");
-        Resources["SetupBorder"] = Brush(dark ? "#384945" : "#D5E2DD");
-        Resources["SetupSurface"] = Brush(dark ? "#202D29" : "#FFFFFF");
-        Resources["SetupAccent"] = Brush(dark ? "#7BDBC0" : "#116C59");
-        Resources["SetupOnAccent"] = Brush(dark ? "#10241D" : "#FFFFFF");
+        var accent = highContrast ? SystemColors.HighlightBrush : Brush(dark ? "#AAB8FF" : "#394AA5");
+        var onAccent = highContrast ? SystemColors.HighlightTextBrush : Brush(dark ? "#151C42" : "#FFFFFF");
+        var hover = highContrast ? accent : Brush(dark ? "#C0CBFF" : "#2C3B89");
+        var controlBorder = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#7380A3" : "#7B86AB");
+        Resources["SetupBackground"] = highContrast ? SystemColors.WindowBrush : Brush(dark ? "#14182B" : "#F3F5FC");
+        Resources["SetupForeground"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#EFF2FF" : "#192044");
+        Resources["SetupMuted"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#B6BEDA" : "#505A7A");
+        Resources["SetupBorder"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#3E4869" : "#CBD3EC");
+        Resources["SetupSurface"] = highContrast ? SystemColors.WindowBrush : Brush(dark ? "#1C2239" : "#FFFFFF");
+        Resources["SetupAccent"] = accent;
+        Resources["SetupOnAccent"] = onAccent;
+        Resources["SetupTrack"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#3E4869" : "#CBD3EC");
+        Resources["SetupControlBorder"] = controlBorder;
+        Resources["AccentFillColorDefaultBrush"] = accent;
+        Resources["AccentFillColorSecondaryBrush"] = hover;
+        Resources["AccentFillColorTertiaryBrush"] = accent;
+        Resources["AccentFillColorSelectedTextBackgroundBrush"] = accent;
+        Resources["AccentTextFillColorPrimaryBrush"] = accent;
+        Resources["AccentTextFillColorSecondaryBrush"] = accent;
+        Resources["AccentTextFillColorTertiaryBrush"] = accent;
+        Resources["TextOnAccentFillColorPrimaryBrush"] = onAccent;
+        Resources["ControlStrokeColorDefaultBrush"] = controlBorder;
+        Resources["ProgressBarIndeterminateBackground"] = Resources["SetupTrack"];
+        Resources["CheckBoxCheckBackgroundFillChecked"] = accent;
+        Resources["CheckBoxCheckBackgroundFillCheckedPointerOver"] = hover;
+        Resources["CheckBoxCheckBackgroundFillCheckedPressed"] = accent;
+        Resources["CheckBoxCheckBackgroundStrokeChecked"] = accent;
+        Resources["CheckBoxCheckBackgroundStrokeCheckedPointerOver"] = hover;
+        Resources["CheckBoxCheckBackgroundStrokeCheckedPressed"] = accent;
+        Resources["CheckBoxCheckBackgroundStrokeUnchecked"] = controlBorder;
+        Resources["CheckBoxCheckBackgroundStrokeUncheckedPointerOver"] = accent;
+        Resources["CheckBoxCheckBackgroundStrokeUncheckedPressed"] = accent;
+        Resources["CheckBoxCheckGlyphForeground"] = onAccent;
+        Resources["CheckBoxCheckGlyphForegroundPressed"] = onAccent;
     }
 
     private static Brush Brush(string color) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
