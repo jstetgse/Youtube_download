@@ -1,7 +1,0 @@
-node_modules
-desktop
-.next
-.git
-.env*
-media-work
-npm-debug.log*
