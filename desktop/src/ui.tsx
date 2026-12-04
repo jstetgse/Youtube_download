@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Format, Job, Mp4Mode, RecordItem, Reply, Settings, Theme, UpdateState, Video } from './types';
+import type { Format, Job, Mp4Mode, MusicOptions, RecordItem, Reply, Settings, Theme, UpdateState, Video } from './types';
 import { QueuePanel, useQueue } from './queue-ui';
+import { MusicEditor, MusicToggle, savedCover } from './music-ui';
 import './ui.css';
 
 const api = window.desktop;
@@ -23,7 +24,7 @@ const phases: Record<string, string> = {
   preparing: '작업 준비 중', analyzing: '영상 분석 중', receiving: '다운로드 중', merging: '영상 및 음원 병합 중',
   checking_gpu: 'GPU 인코더 확인 중', encoding_video: '영상 재인코딩 중', encoding_audio: '음원 변환 중',
   encoding_both: '영상 재인코딩 및 음원 변환 중',
-  probing: '파일 검사 중', converting: '파일 변환 중', saving: '결과 저장 중', done: '저장 완료', cancelled: '작업 취소됨', failed: '작업 실패',
+  probing: '파일 검사 중', converting: '파일 변환 중', tagging: '음악 정보 기록 중', saving: '결과 저장 중', done: '저장 완료', cancelled: '작업 취소됨', failed: '작업 실패',
 };
 function time(seconds: number) {
   if (!Number.isFinite(seconds)) return '—';
@@ -107,6 +108,7 @@ function App() {
   const [mode, setMode] = useState<Mp4Mode>('original');
   const [gpu, setGpu] = useState(false);
   const [name, setName] = useState('');
+  const [music, setMusic] = useState<MusicOptions>({});
   const [dragging, setDragging] = useState(false);
   const [job, setJob] = useState<Job>();
   const [requesting, setRequesting] = useState(false);
@@ -134,6 +136,11 @@ function App() {
   async function sync() {
     const state = await api.state();
     if (accepted(state)) { setSettings(state.value.settings); setHistory(state.value.history); }
+  }
+  async function musicPreference(enabled: boolean, consent: boolean) {
+    if (!accepted(await api.musicPreference({ enabled, consent }))) return false;
+    setSettings(current => ({ ...current, musicTagging: enabled, musicConsent: current.musicConsent || consent }));
+    return true;
   }
   useEffect(() => {
     void sync();
@@ -167,11 +174,11 @@ function App() {
     }
   }
   function changeUrl(value: string) {
-    setUrl(value); setVideo(undefined); setName(''); setIssue(undefined); setNotice('');
+    setUrl(value); setVideo(undefined); setMusic({}); setName(''); setIssue(undefined); setNotice('');
   }
   async function analyze(event: FormEvent) {
     event.preventDefault();
-    setInspecting(true); setIssue(undefined); setVideo(undefined);
+    setInspecting(true); setIssue(undefined); setVideo(undefined); setMusic({});
     try {
       const result = await api.inspect(url.trim());
       if (accepted(result)) {
@@ -199,7 +206,8 @@ function App() {
     try {
       const reply = await api.queueAdd({
         links: batch ? links : url.trim(), start: runImmediately,
-        options: { format, quality, name: batch ? '' : name.trim(), ...(format === 'mp4' ? { mode, gpu: mode === 'compatible' && gpu } : {}) },
+        options: { format, quality, name: batch ? '' : name.trim(), ...(format === 'mp4' ? { mode, gpu: mode === 'compatible' && gpu } :
+          settings.musicTagging ? { music: batch ? {} : music } : {}) },
       });
       if (!accepted(reply)) return;
       setLineIssues(reply.value.issues);
@@ -292,6 +300,13 @@ function App() {
           <input id="name" disabled={editorBusy || inspecting} value={name} onChange={event => setName(event.target.value)} maxLength={180} placeholder="자동 파일명" /></>}
           </div>
         </details>
+          {tab === 'youtube' && format === 'mp3' && <>
+            <MusicToggle settings={settings} update={musicPreference} disabled={editorBusy || inspecting} />
+            {settings.musicTagging && entry === 'single' && video?.audio &&
+              <MusicEditor key={video.id} videoId={video.id} url={url} quality={quality} initial={music}
+                disabled={editorBusy} accepted={accepted} onChange={setMusic} />}
+            {settings.musicTagging && entry === 'batch' && <p className="hint">등록 후 대기 중인 작업별로 음악 정보를 확인하고 수정할 수 있습니다.</p>}
+          </>}
           {tab === 'youtube' ? <div className="row entry-actions">
             <button className="sub" disabled={editorBusy || inspecting || !ready} onClick={() => void addDownloads(false)}>대기열에 추가</button>
             <button className="prime" disabled={editorBusy || inspecting || !ready || waitingToUpdate || Boolean(updates?.busy)} onClick={() => void addDownloads(true)}>
@@ -305,7 +320,11 @@ function App() {
       {tab === 'history' && <section className="card">
         {!history.length && <p>저장된 작업 기록이 없습니다.</p>}
         {history.map(item => <div className="record" key={item.id}>
-          <div><strong>{item.name}</strong><p>{new Date(item.at).toLocaleString('ko-KR')}</p></div>
+          <div className="history-media">
+            {item.music?.cover && <img src={savedCover(item.id)} loading="lazy" alt="앨범 커버" onError={event => { event.currentTarget.hidden = true; }} />}
+            <div><strong>{item.music?.title || item.name}</strong>
+              {item.music?.artist && <p>{item.music.artist}</p>}<p>{new Date(item.at).toLocaleString('ko-KR')}</p></div>
+          </div>
           <button className="sub" onClick={async () => { accepted(await api.reveal(item.id)); }}>폴더 열기</button>
           <button className="muted-button" onClick={async () => { if (accepted(await api.remove(item.id))) await sync(); }}>기록 삭제</button>
         </div>)}
@@ -314,6 +333,10 @@ function App() {
         <section className="card"><h2>화면 테마</h2><div className="pills">
           {([['light','라이트'],['dark','다크'],['system','시스템']] as [Theme,string][]).map(([value, label]) => <button className="sub" key={value}
             aria-pressed={settings.theme === value} onClick={async () => { if (accepted(await api.theme(value))) await sync(); }}>{label}</button>)}</div></section>
+        <section className="card"><h2>MP3 음악 정보</h2><MusicToggle settings={settings} update={musicPreference} />
+          <button className="sub" onClick={async () => {
+            if (accepted(await api.musicCacheClear())) setNotice('대기열에 필요한 커버를 제외하고 캐시를 정리했습니다.');
+          }}>앨범 커버 캐시 비우기</button></section>
         <section className="card"><h2>앱과 도구 버전</h2>
           <dl>{['앱','yt-dlp','FFmpeg','FFprobe','Deno'].map(key => <div key={key}><dt>{key}</dt><dd>{updates?.versions[key] ?? '확인 중…'}
             {key === '앱' && updates?.latestApp && ' · 최신 ' + updates.latestApp}

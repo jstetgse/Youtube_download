@@ -1,17 +1,21 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, Notification, protocol, shell, net } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { compareVersions, Failure, inspect, localFile } from './tools';
+import { canonical, compareVersions, Failure, inspect, localFile } from './tools';
 import { AnalysisCache } from './analysis-cache';
 import { cleanWorkDirectories, ensureWorkDirectory } from './local-work';
 import { bundledYtVersion, cachedYtFile, cachedYtVersions } from './yt-binary';
 import { freeSpace, publish, qualities, render, type Binaries } from './media';
 import { Updater } from './updater';
 import { DownloadQueue, queueMedia, type QueueEntry } from './queue';
+import { imageKey, mbid, musicOptions, savedMusic } from './music';
+import { MusicJobs, savePortrait } from './music-jobs';
+import { embeddedCover } from './music-tags';
 import type { Job, JobInput, QueueAdd, QueueProgress, QueueRow, RecordItem, Reply, Settings, UpdateState } from './types';
 
 const id = 'com.mediadownloader.desktop';
@@ -32,6 +36,7 @@ let bin: Binaries;
 let pending: Promise<void> = Promise.resolve();
 let active: { stop: AbortController; done: Promise<void>; queueId?: string } | undefined;
 let queue: DownloadQueue;
+let musicJobs: MusicJobs;
 let queueProgress: QueueProgress | undefined;
 let queueStarting: Promise<void> | undefined;
 let confirmingClose = false;
@@ -125,7 +130,7 @@ function pumpQueue() {
 async function start(value: unknown) {
   assertIdle();
   if (!value || typeof value !== 'object') throw new Failure('변환 입력을 확인하세요.');
-  const { source, input, name, format, quality, mode, gpu } = value as JobInput;
+  const { source, input, name, format, quality, mode, gpu, music } = value as JobInput;
   if ((source !== 'file' && source !== 'youtube') || (format !== 'mp4' && format !== 'mp3') ||
       !qualities[format].includes(quality) || (format === 'mp4' && (source === 'file' ? quality === 'best' : quality === 'original'))) {
     throw new Failure('지원되는 형식과 품질을 선택하세요.');
@@ -135,7 +140,8 @@ async function start(value: unknown) {
   text(input);
   text(name, 180);
   if (source === 'youtube') {
-    const added = await queue.add({ links: input, options: { name, format, quality, mode, gpu }, start: true }, settings.folder, cachedVideo);
+    if (music !== undefined && (!settings.musicTagging || format !== 'mp3' || !musicOptions(music))) throw new Failure('음악 정보 설정을 확인하세요.');
+    const added = await queue.add({ links: input, options: { name, format, quality, mode, gpu, music }, start: true }, settings.folder, cachedVideo);
     if (!added.added) throw new Failure(added.issues[0]?.error ?? '다운로드를 등록할 수 없습니다.');
     pumpQueue();
     return;
@@ -154,6 +160,7 @@ function runJob(options: JobInput, folder: string, queued?: QueueEntry) {
   let lastSent = 0;
   let title = '';
   let media = queued?.media;
+  let music: ReturnType<MusicJobs['begin']> | undefined;
   let outcome: Pick<QueueRow, 'status' | 'item' | 'error' | 'detail'> | undefined;
   const report = (update: Partial<Job>) => {
     const now = Date.now();
@@ -179,12 +186,20 @@ function runJob(options: JobInput, folder: string, queued?: QueueEntry) {
       if (source === 'file') await localFile(input);
       await Promise.all([freeSpace(workRoot), freeSpace(folder)]);
       await mkdir(work);
-      const result = await render(options, binaries, work, report, stop.signal, {
+      let result = await render(options, binaries, work, report, stop.signal, {
         analysis: (url, signal, refresh) => analysisCache.get(url, binaries.ytVersion, signal, refresh),
         outputFolder: folder,
         onVideo: video => { title = video.title; media = queueMedia(video); },
+        onMusic: options.music ? analysis => { music = musicJobs.begin(analysis, options.music!, stop.signal); } : undefined,
         onOutput: output => { if (media) media = queueMedia({ ...media, output }); },
       });
+      let finishedMusic: Awaited<ReturnType<MusicJobs['finish']>> | undefined;
+      if (music) {
+        report({ phase: 'tagging', progress: null, eta: null, speed: '' });
+        finishedMusic = await musicJobs.finish(result, work, binaries.ffmpeg, music, stop.signal);
+        result = finishedMusic.path;
+        if (media) media = { ...media, music: finishedMusic.summary };
+      }
       report({ phase: 'saving', progress: null, eta: null, speed: '' });
       let item: RecordItem;
       let note: string | undefined;
@@ -194,8 +209,13 @@ function runJob(options: JobInput, folder: string, queued?: QueueEntry) {
         item = { ...saved, format, id: randomUUID(), at: new Date().toISOString() };
         note = await recordSaved(item).then(() => undefined, () => '파일을 저장했지만 작업 기록을 기록할 수 없습니다.');
       }
+      if (options.music?.portrait) {
+        const portrait = await Promise.race([finishedMusic?.portraitTask, delay(1500, undefined, { ref: false })]);
+        const saved = portrait && !stop.signal.aborted && await savePortrait(item.path, portrait).then(() => true, () => false);
+        if (!saved) note = [note, '라이선스를 확인한 아티스트 사진을 별도로 저장하지 못했습니다.'].filter(Boolean).join(' ');
+      }
       outcome = { status: 'done', item, error: note };
-      report({ phase: 'done', progress: 100, eta: 0, item, error: note });
+      report({ phase: 'done', progress: 100, eta: 0, item, error: note, notice: finishedMusic?.summary.notice });
       try {
         if (Notification.isSupported()) new Notification({ title: 'Media Downloader · 저장 완료', body: item.name,
           icon: windowIcon }).show();
@@ -208,6 +228,7 @@ function runJob(options: JobInput, folder: string, queued?: QueueEntry) {
         detail: problem instanceof Failure ? problem.detail : (problem as NodeJS.ErrnoException)?.code };
       report({ phase: cancelled ? 'cancelled' : 'failed', progress: null, eta: null, speed: '', error: outcome.error, detail: outcome.detail });
     } finally {
+      music?.stop.abort();
       clearInterval(ticker);
       const cleaned = await rm(work, { recursive: true, force: true, maxRetries: 3 }).then(() => true, () => false);
       if (!cleaned && queued) queue.stopWithError('임시 파일을 정리하지 못해 실행을 멈췄습니다.');
@@ -255,11 +276,17 @@ async function initialize() {
     if (saved.settings?.sidebar === 'compact' || saved.settings?.sidebar === 'expanded') settings.sidebar = saved.settings.sidebar;
     if (typeof saved.settings?.checkAppUpdates === 'boolean') settings.checkAppUpdates = saved.settings.checkAppUpdates;
     if (typeof saved.settings?.autoUpdateYt === 'boolean') settings.autoUpdateYt = saved.settings.autoUpdateYt;
+    if (saved.settings?.musicConsent === true) {
+      settings.musicConsent = true;
+      settings.musicTagging = saved.settings.musicTagging === true;
+    }
     if (Array.isArray(saved.history)) history = saved.history.filter((item: RecordItem) =>
       item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.path === 'string' &&
       typeof item.at === 'string' && ['mp4','mp3'].includes(item.format)).slice(0, 200);
   } catch {}
   queue = new DownloadQueue(join(dataDir, 'download-queue.json'), value => send('queue', value));
+  musicJobs = new MusicJobs(join(dataDir, 'music-covers'),
+    'MediaDownloader/' + app.getVersion() + ' (https://github.com/jstetgse/Media-Downloader-Releases/issues)', () => queue.musicCovers());
   await queue.initialize(recordSaved);
   nativeTheme.themeSource = settings.theme;
   toolsDir = app.isPackaged ? join(process.resourcesPath, 'tools') : join(app.getAppPath(), 'tools-bin');
@@ -269,6 +296,38 @@ async function initialize() {
     for (const window of [splash, win]) if (window && !window.isDestroyed()) window.webContents.send('update-status', state);
   });
   handle('state', () => ({ settings, history }));
+  handle('music-preference', async value => {
+    const { enabled, consent } = (value ?? {}) as { enabled?: boolean; consent?: boolean };
+    if (typeof enabled !== 'boolean' || typeof consent !== 'boolean' || (enabled && !settings.musicConsent && !consent)) {
+      throw new Failure('자동 태깅 검색에 동의해 주세요.');
+    }
+    settings.musicConsent = settings.musicConsent === true || (enabled && consent);
+    settings.musicTagging = enabled;
+    await persist();
+  });
+  handle('music-preview', async value => {
+    const { url, edition, id } = (value ?? {}) as { url?: string; edition?: string; id?: string };
+    const row = id === undefined ? undefined : queue.musicRow(text(id, 64));
+    if (id !== undefined ? !row?.options.music : !settings.musicTagging) throw new Failure('음악 정보 자동 추가를 먼저 켜세요.');
+    if (edition !== undefined && (typeof edition !== 'string' || !mbid.test(edition))) throw new Failure('앨범 판본을 확인하세요.');
+    const target = row ? 'https://www.youtube.com/watch?v=' + row.videoId : canonical(text(url, 2048)).url;
+    const { analysis } = await analysisCache.get(target, bin.ytVersion, AbortSignal.timeout(35000));
+    return musicJobs.preview(analysis, AbortSignal.timeout(8000), edition);
+  });
+  handle('music-cover', async () => {
+    const result = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: '앨범 커버', extensions: ['png', 'jpg', 'jpeg'] }] });
+    if (result.canceled || !result.filePaths[0]) return;
+    return musicJobs.art.custom(result.filePaths[0]).catch(() => { throw new Failure('8 MB 이하의 JPEG 또는 PNG 이미지를 선택하세요.'); });
+  });
+  handle('music-cache-clear', () => musicJobs.art.clear());
+  handle('music-queue-edit', async value => {
+    const { id, music } = (value ?? {}) as { id?: string; music: unknown };
+    const row = queue.musicRow(text(id, 64));
+    if (!row || (!row.options.music && music !== null)) throw new Failure('음악 정보 자동 추가가 켜진 대기 작업만 수정할 수 있습니다.');
+    const options = musicOptions(music);
+    if (music !== null && !options) throw new Failure('음악 정보 설정을 확인하세요.');
+    await queue.editMusic(row.id, options);
+  });
   handle('theme', async (value) => {
     if (value !== 'system' && value !== 'light' && value !== 'dark') throw new Failure('테마 옵션을 확인하세요.');
     settings.theme = value;
@@ -327,7 +386,9 @@ async function initialize() {
   handle('queue-add', async (value) => {
     if (closing || installerHandoff) throw new Failure('프로그램이 종료 중입니다.');
     if (updating && (value as QueueAdd)?.start === true) throw new Failure('업데이트가 끝난 뒤 대기열을 시작하세요.');
-    const result = await queue.add(value as QueueAdd, settings.folder, cachedVideo);
+    const input = value as QueueAdd;
+    if (input?.options?.music !== undefined && !settings.musicTagging) throw new Failure('음악 정보 자동 추가를 먼저 켜세요.');
+    const result = await queue.add(input, settings.folder, cachedVideo);
     pumpQueue();
     return result;
   });
@@ -451,8 +512,20 @@ else {
   });
   void app.whenReady().then(async () => {
     const dist = join(app.getAppPath(), 'dist');
-    protocol.handle('mediaapp', (request) => {
+    protocol.handle('mediaapp', async (request) => {
       const url = new URL(request.url);
+      if (url.hostname === 'ui' && request.method === 'GET') {
+        const cover = url.pathname.match(/^\/music-cover\/([^/]+)$/)?.[1];
+        const record = url.pathname.match(/^\/saved-cover\/([\da-f-]{36})$/)?.[1];
+        if (cover || record) {
+          const item = record && (history.find(item => item.id === record) ?? queue?.snapshot().rows.find(row => row.item?.id === record)?.item);
+          const data = cover && imageKey.test(cover) ? await musicJobs?.art.read(cover) :
+            item && item.format === 'mp3' && item.music?.cover && isAbsolute(item.path) && extname(item.path).toLowerCase() === '.mp3'
+              ? await embeddedCover(item.path).catch(() => undefined) : undefined;
+          return data ? new Response(new Uint8Array(data), { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } })
+            : new Response(null, { status: 404 });
+        }
+      }
       const path = resolve(dist, '.' + decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname));
       if (url.hostname !== 'ui' || !path.startsWith(dist + sep)) return new Response(null, { status: 404 });
       return net.fetch(pathToFileURL(path).toString());

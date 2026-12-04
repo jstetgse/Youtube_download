@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from 'react';
-import type { QueueCommand, QueueMedia, QueueProgress, QueueRow, QueueState, Reply } from './types';
+import type { MusicOptions, QueueCommand, QueueMedia, QueueProgress, QueueRow, QueueState, Reply } from './types';
+import { MusicEditor, savedCover } from './music-ui';
 
 const api = window.desktop;
 const status = { waiting: '대기 중', running: '진행 중', done: '저장 완료', failed: '실패', cancelled: '취소됨', interrupted: '중단됨' };
@@ -68,20 +69,23 @@ function quality(row: QueueRow, media?: QueueMedia) {
 
 function RowMedia({ row, media, title, time }: { row: QueueRow; media?: QueueMedia; title?: string; time: JobLabels['time'] }) {
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
-  const caption = media?.title || title || row.title || row.item?.name || row.videoId;
+  const caption = row.item?.music?.title || row.music?.draft?.tags.title || media?.title || title || row.title || row.item?.name || row.videoId;
+  const artist = row.item?.music?.artist || row.music?.draft?.tags.artist || media?.channel;
+  const art = row.item?.music?.cover ? savedCover(row.item.id) :
+    row.music?.cover !== 'none' && row.music?.draft?.cover ? './music-cover/' + row.music.draft.cover.key : undefined;
   const showThumbnail = Boolean(media && !thumbnailFailed && /^[\w-]{11}$/.test(row.videoId));
   return <div className="queue-media">
     <div className="queue-thumbnail" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
         {row.format === 'mp3' ? <path d="M9 18V6l11-2v12M9 18a3 2 0 1 1-6 0 3 2 0 0 1 6 0Zm11-2a3 2 0 1 1-6 0 3 2 0 0 1 6 0Z" /> : <path d="M4 5h16v14H4zM10 9l5 3-5 3z" />}
       </svg>
-      {showThumbnail && <img alt="" loading="lazy" decoding="async" src={'https://i.ytimg.com/vi/' + row.videoId + '/mqdefault.jpg'}
+      {(art || showThumbnail) && !thumbnailFailed && <img alt="" loading="lazy" decoding="async" src={art ?? 'https://i.ytimg.com/vi/' + row.videoId + '/mqdefault.jpg'}
         onError={() => setThumbnailFailed(true)} />}
     </div>
     <div className="queue-identity">
       <strong title={caption}>{caption}</strong>
       <p>{quality(row, media)}{row.status !== 'running' && <span className={'queue-label ' + row.status}>{status[row.status]}</span>}</p>
-      {media && <p className="queue-channel" title={media.channel}>{media.channel && media.channel + ' · '}{time(media.duration)}</p>}
+      {(media || artist) && <p className="queue-channel" title={artist}>{artist}{artist && media && ' · '}{media && time(media.duration)}</p>}
     </div>
   </div>;
 }
@@ -91,6 +95,7 @@ export function QueuePanel({ state, phases, time, accepted, needsUpdate }: JobLa
 }) {
   const [acting, setActing] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
+  const [editing, setEditing] = useState<{ id: string; music: MusicOptions }>();
   const active = state.rows.find(row => row.status === 'running');
   const waiting = state.rows.filter(row => row.status === 'waiting');
   const terminal = state.rows.filter(row => row.status !== 'running' && row.status !== 'waiting').reverse();
@@ -122,11 +127,26 @@ export function QueuePanel({ state, phases, time, accepted, needsUpdate }: JobLa
         <div className="queue-item-line row between">
           <RowMedia row={row} media={row.media} time={time} />
           <div className="row queue-row-actions">
+            {row.music && editing?.id !== row.id && <button className="sub" disabled={disabled}
+              onClick={() => setEditing({ id: row.id, music: row.music! })}>음악 정보</button>}
             <button className="sub queue-arrow" disabled={disabled || i === 0} title="위로 이동" aria-label={row.videoId + ' 위로 이동'} onClick={() => void command({ action: 'up', id: row.id })}>↑</button>
             <button className="sub queue-arrow" disabled={disabled || i + 1 === waiting.length} title="아래로 이동" aria-label={row.videoId + ' 아래로 이동'} onClick={() => void command({ action: 'down', id: row.id })}>↓</button>
             <button className="muted-button" disabled={disabled} onClick={() => void command({ action: 'remove', id: row.id })}>제거</button>
           </div>
         </div>
+        {row.music && editing?.id === row.id && <>
+          <MusicEditor key={row.id} url="" rowId={row.id} videoId={row.videoId} quality={row.quality}
+            initial={row.music} disabled={disabled} accepted={accepted} onChange={music => setEditing({ id: row.id, music })} />
+          <div className="row music-queue-actions">
+            <button className="sub" onClick={() => setEditing(undefined)}>닫기</button>
+            <button className="muted-button" disabled={disabled} onClick={async () => {
+              if (accepted(await api.musicQueueEdit({ id: row.id, music: null }))) setEditing(undefined);
+            }}>이 작업의 태그 제외</button>
+            <button className="prime" disabled={disabled} onClick={async () => {
+              if (accepted(await api.musicQueueEdit(editing))) setEditing(undefined);
+            }}>음악 정보 저장</button>
+          </div>
+        </>}
       </li>)}
       {terminal.filter(row => filter === 'all' || (filter === 'done' && row.status === 'done') || (filter === 'failed' && failed(row)))
         .map(row => <li className="queue-item" key={row.id}>
@@ -139,6 +159,7 @@ export function QueuePanel({ state, phases, time, accepted, needsUpdate }: JobLa
           </div>
         </div>
         {row.error && <p className="queue-error">{row.error}</p>}
+        {row.item?.music?.notice && <p className="queue-timing">{row.item.music.notice}</p>}
         {row.detail && <details><summary>오류 상세 정보</summary><pre>{row.detail}</pre><button className="sub" onClick={async () => { accepted(await api.copy(row.error + '\n' + row.detail)); }}>복사</button></details>}
       </li>)}
     </ul>

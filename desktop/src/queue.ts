@@ -6,7 +6,8 @@ import { basename, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { freeSpace, qualities, safeName } from './media';
 import { Failure } from './tools';
-import type { QueueAdd, QueueAddResult, QueueMedia, QueueOptions, QueueRow, QueueState, RecordItem, Video } from './types';
+import { musicOptions, savedMusic } from './music';
+import type { MusicOptions, QueueAdd, QueueAddResult, QueueMedia, QueueOptions, QueueRow, QueueState, RecordItem, Video } from './types';
 import { videoId } from './youtube';
 
 const limit = 100;
@@ -24,9 +25,9 @@ type RecordSaved = (item: RecordItem) => Promise<void>;
 
 export function queueMedia(value: unknown): QueueMedia | undefined {
   if (!value || typeof value !== 'object') return;
-  const { title, channel, duration, output } = value as QueueMedia;
+  const { title, channel, duration, output, music } = value as QueueMedia;
   if (typeof title !== 'string' || typeof channel !== 'string' || !Number.isFinite(duration) || duration <= 0) return;
-  return { title: title.slice(0, 512), channel: channel.slice(0, 256), duration,
+  return { title: title.slice(0, 512), channel: channel.slice(0, 256), duration, ...(music ? { music: savedMusic(music) } : {}),
     output: output && Number.isInteger(output.height) && output.height > 0 ? {
       height: output.height,
       fps: typeof output.fps === 'number' && Number.isFinite(output.fps) && output.fps > 0 ? output.fps : undefined,
@@ -43,10 +44,10 @@ function trimHistory(rows: QueueEntry[]) {
 
 export function validOptions(input: unknown): input is QueueOptions {
   if (!input || typeof input !== 'object') return false;
-  const { format, quality, name, mode, gpu } = input as QueueOptions;
+  const { format, quality, name, mode, gpu, music } = input as QueueOptions;
   return (format === 'mp3' || format === 'mp4') && qualities[format].includes(quality) && quality !== 'original' &&
     typeof name === 'string' && name.length <= 180 && (mode === undefined || mode === 'original' || mode === 'compatible') &&
-    (gpu === undefined || typeof gpu === 'boolean');
+    (gpu === undefined || typeof gpu === 'boolean') && (music === undefined || format === 'mp3' && musicOptions(music) !== undefined);
 }
 
 function validRow(value: unknown): value is QueueEntry {
@@ -76,7 +77,11 @@ async function load(path: string) {
     if (data?.schema !== 1 || !Number.isSafeInteger(data.revision) || data.revision < 0 ||
       !Array.isArray(data.rows) || data.rows.length > limit * 2 || !data.rows.every(validRow) ||
       new Set(data.rows.map(row => row.id)).size !== data.rows.length) return null;
-    for (const row of data.rows) row.media = queueMedia(row.media);
+    for (const row of data.rows) {
+      row.media = queueMedia(row.media);
+      if (row.options.music) row.options.music = musicOptions(row.options.music);
+      if (row.item?.music) row.item.music = savedMusic(row.item.music);
+    }
     return data;
   } catch (error) { return code(error) === 'ENOENT' ? undefined : null; }
 }
@@ -148,8 +153,9 @@ export class DownloadQueue {
   constructor(private readonly path: string, private readonly changed: (state: QueueState) => void) {}
 
   snapshot(): QueueState {
-    const rows = this.data.rows.map(({ id, videoId, title, media, format, quality, status, error, detail, item }) =>
-      ({ id, videoId, title, media, format, quality, status, error, detail, item }));
+    const rows = this.data.rows.map(({ id, videoId, title, media, format, quality, status, error, detail, item, options }) =>
+      ({ id, videoId, title, media, format, quality, status, error, detail, item,
+        ...(status === 'waiting' && options.music ? { music: options.music } : {}) }));
     return { revision: this.revision, enabled: this.enabled, rows, issue: this.issue, blocked: this.blocked };
   }
 
@@ -211,9 +217,9 @@ export class DownloadQueue {
     return this.serial(async () => {
       if (!value || typeof value.links !== 'string' || value.links.length > 65536 ||
         typeof value.start !== 'boolean' || !validOptions(value.options)) throw new Failure('링크와 다운로드 옵션을 확인하세요.');
-      const { format, quality, name, mode, gpu } = value.options;
+      const { format, quality, name, mode, gpu, music } = value.options;
       const options: QueueOptions = { format, quality, name, mode: format === 'mp4' ? mode ?? 'original' : undefined,
-        gpu: format === 'mp4' && mode === 'compatible' && gpu === true };
+        gpu: format === 'mp4' && mode === 'compatible' && gpu === true, music: musicOptions(music) };
       const rows = [...this.data.rows];
       const result: QueueAddResult = { added: 0, issues: [] };
       const lines = value.links.split(/\r?\n/);
@@ -245,7 +251,29 @@ export class DownloadQueue {
 
   private same(first: QueueEntry, second: QueueEntry) {
     return first.videoId === second.videoId && first.format === second.format && first.quality === second.quality &&
-      first.options.mode === second.options.mode && first.options.gpu === second.options.gpu;
+      first.options.mode === second.options.mode && first.options.gpu === second.options.gpu &&
+      JSON.stringify(first.options.music) === JSON.stringify(second.options.music);
+  }
+
+  musicRow(id: string) {
+    return this.data.rows.find(row => row.id === id && row.status === 'waiting' && row.format === 'mp3' && !row.staging);
+  }
+
+  musicCovers() {
+    return new Set(this.data.rows.filter(row => row.status !== 'done')
+      .flatMap(row => row.options.music?.draft?.cover?.key ?? []));
+  }
+
+  editMusic(id: string, music: MusicOptions | undefined) {
+    return this.serial(async () => {
+      const row = this.musicRow(id);
+      if (!row) throw new Failure('대기 중인 MP3 작업만 수정할 수 있습니다.');
+      const updated = { ...row, options: { ...row.options, music } };
+      if (this.data.rows.some(other => other.id !== id && live(other) && this.same(other, updated))) {
+        throw new Failure('같은 옵션의 작업이 이미 대기열에 있습니다.');
+      }
+      await this.store(this.data.rows.map(other => other.id === id ? updated : other));
+    });
   }
 
   edit(id: string, action: 'up' | 'down' | 'remove' | 'retry', record: RecordSaved) {
@@ -325,7 +353,7 @@ export class DownloadQueue {
         if (code(error) === 'EEXIST') { await this.patch(row.id, { receipt: undefined }, true); continue; }
         throw error;
       }
-      const item = this.saved(row, receipt);
+      const item = this.saved({ ...row, media }, receipt);
       let note: string | undefined;
       try {
         await record(item);
@@ -338,7 +366,8 @@ export class DownloadQueue {
   }
 
   private saved(row: QueueEntry, receipt: Receipt): RecordItem {
-    return { name: receipt.name, path: join(row.folder, receipt.name), at: receipt.at, id: row.id, format: row.format };
+    return { name: receipt.name, path: join(row.folder, receipt.name), at: receipt.at, id: row.id, format: row.format,
+      ...(row.media?.music ? { music: row.media.music } : {}) };
   }
 
   private async recover(row: QueueEntry, record: RecordSaved): Promise<QueueEntry> {

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import type { Video } from './types';
+import type { MusicSource, Video } from './types';
 import { videoId } from './youtube';
 
 export class Failure extends Error {
@@ -59,7 +59,7 @@ export type RawFormat = {
   format_id: string; height?: number; fps?: number; dynamic_range?: string;
   ext?: string; vcodec?: string; acodec?: string; language_preference?: number; filesize?: number; filesize_approx?: number;
 };
-export type Analyzed = { video: Video; formats: RawFormat[] };
+export type Analyzed = { video: Video; formats: RawFormat[]; music?: MusicSource };
 export function youtubeArgs(deno: string) {
   return ['--ignore-config', '--no-playlist', '--no-cache-dir', '--no-remote-components',
     '--js-runtimes', 'deno:' + deno, '--socket-timeout', '12', '--retries', '1', '--extractor-retries', '1'];
@@ -79,7 +79,10 @@ export async function inspect(url: string, yt: string, deno: string, signal: Abo
     Number.isInteger(item.height) && item.height! > 0 && item.height! <= 2160);
   const heights = [...new Set(videoFormats.map((item) => item.height!))].sort((a, b) => b - a);
   const thumbnail = 'https://i.ytimg.com/vi/' + target.id + '/hqdefault.jpg';
-  return { video: { id: target.id, title: String(data.title ?? target.id), channel: String(data.channel ?? data.uploader ?? ''),
+  const field = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim().slice(0, 250) : undefined;
+  const artists = Array.isArray(data.artists) ? data.artists.map(field).filter(Boolean).slice(0, 20).join(', ') : '';
+  const music = { track: field(data.track), artist: field(artists) ?? field(data.artist), album: field(data.album) };
+  return { music, video: { id: target.id, title: String(data.title ?? target.id), channel: String(data.channel ?? data.uploader ?? ''),
     duration: data.duration, thumbnail, heights, audio: formats.some((item) => item.acodec && item.acodec !== 'none') }, formats };
 }
 

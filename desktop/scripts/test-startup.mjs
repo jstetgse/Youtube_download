@@ -82,8 +82,10 @@ try {
       }
       if (target.url === 'mediaapp://ui/' && !mainTime) {
         try {
-          const { result } = await command(target.webSocketDebuggerUrl, 'Runtime.evaluate', { expression: 'document.querySelector(".sidebar")?.innerText', returnByValue: true });
-          if (result.value?.includes('유튜브 다운로드')) {
+          const { result } = await command(target.webSocketDebuggerUrl, 'Runtime.evaluate', {
+            expression: 'Boolean(document.querySelector(".sidebar nav [aria-current=page]"))', returnByValue: true,
+          });
+          if (result.value) {
             mainTarget = target;
             mainTime = performance.now() - start;
           }
@@ -118,8 +120,12 @@ try {
       awaitPromise: true, returnByValue: true,
     });
     assert.equal(result.value, true);
-    for (let i = 0; i < 50; i++) {
-      if (JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).settings.theme === next) break;
+    // Wait for the renderer to acknowledge the save before opening settings.json.
+    for (let i = 0; i < 30; i++) {
+      const { result: current } = await command(mainTarget.webSocketDebuggerUrl, 'Runtime.evaluate', {
+        expression: 'document.documentElement.dataset.theme', returnByValue: true,
+      });
+      if (current.value === next) break;
       await pause(50);
     }
     const savedTheme = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).settings.theme;

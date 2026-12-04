@@ -8,7 +8,8 @@ import { downloadProgress, makeYoutubeMp4, processingProgress, receiveMp4, recei
 export type Binaries = { yt: string; ytVersion?: string; ffmpeg: string; ffprobe: string; deno: string };
 type AnalysisLookup = (url: string, signal: AbortSignal, refresh?: boolean) =>
   Promise<{ analysis: Analyzed; cached: boolean }>;
-type RenderOptions = { analysis?: AnalysisLookup; outputFolder?: string; onVideo?: (video: Video) => void; onOutput?: (quality: VideoQuality) => void };
+type RenderOptions = { analysis?: AnalysisLookup; outputFolder?: string; onVideo?: (video: Video) => void;
+  onMusic?: (analysis: Analyzed) => void; onOutput?: (quality: VideoQuality) => void };
 const videoQualities = ['2160','1440','1080','720','480','360'];
 export const qualities = { mp3: ['128','192','256','320'], mp4: ['best','original', ...videoQualities] };
 
@@ -75,9 +76,9 @@ export async function render(input: JobInput, bin: Binaries, work: string, repor
       });
       return makeYoutubeMp4(received.files, input, bin, received.destination, report, signal, received.height, received.duration, options.onOutput);
     }
-    if (!entry.analysis.video.audio && (!entry.cached || !(await load(true)).analysis.video.audio)) {
-      throw new Failure('오디오 스트림이 없습니다.');
-    }
+    const audioEntry = !entry.analysis.video.audio && entry.cached ? await load(true) : entry;
+    if (!audioEntry.analysis.video.audio) throw new Failure('오디오 스트림이 없습니다.');
+    options.onMusic?.(audioEntry.analysis);
     report({ phase: 'receiving', progress: null, eta: null, speed: '' });
     await run(bin.yt, [...youtubeArgs(bin.deno), '--ffmpeg-location', bin.ffmpeg, ...downloadProgress,
       '-f', 'bestaudio/best', '-o', 'source.%(ext)s', '--', canonical(input.input).url],
