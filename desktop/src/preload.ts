@@ -1,9 +1,16 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Desktop, Job, UpdateState } from './types';
+import type { Desktop, Job, QueueProgress, QueueState, UpdateState } from './types';
+
+function subscribe<T>(channel: string, callback: (value: T) => void) {
+  const listener = (_: unknown, value: T) => callback(value);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
 
 const api: Desktop = {
   state: () => ipcRenderer.invoke('state'),
   theme: (value) => ipcRenderer.invoke('theme', value),
+  sidebar: (value) => ipcRenderer.invoke('sidebar', value),
   folder: () => ipcRenderer.invoke('folder'),
   file: () => ipcRenderer.invoke('file'),
   drop: (file) => ipcRenderer.invoke('drop', webUtils.getPathForFile(file)),
@@ -12,6 +19,12 @@ const api: Desktop = {
   inspect: (url) => ipcRenderer.invoke('inspect', url),
   start: (input) => ipcRenderer.invoke('start', input),
   cancel: () => ipcRenderer.invoke('cancel'),
+  queueState: () => ipcRenderer.invoke('queue-state'),
+  queueAdd: (value) => ipcRenderer.invoke('queue-add', value),
+  queueCommand: (value) => ipcRenderer.invoke('queue-command', value),
+  onQueue: (callback) => subscribe<QueueState>('queue', callback),
+  onQueueProgress: (callback) => subscribe<QueueProgress>('queue-progress', callback),
+  onUpdateWait: (callback) => subscribe<boolean>('update-wait', callback),
   reveal: (id) => ipcRenderer.invoke('reveal', id),
   remove: (id) => ipcRenderer.invoke('remove', id),
   updateState: () => ipcRenderer.invoke('update-state'),

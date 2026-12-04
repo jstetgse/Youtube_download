@@ -62,7 +62,7 @@ function bitmap(size) {
   return dib;
 }
 
-const sizes = [256, 64, 48, 32, 24, 16];
+const sizes = [256, 128, 64, 48, 32, 24, 16];
 const directory = Buffer.alloc(6 + 16 * sizes.length);
 directory.writeUInt16LE(1, 2);
 directory.writeUInt16LE(sizes.length, 4);

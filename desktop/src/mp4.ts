@@ -1,6 +1,6 @@
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Job, JobInput } from './types';
+import type { Job, JobInput, VideoQuality } from './types';
 import type { Binaries } from './media';
 import { canonical, Failure, run, youtubeArgs, type RawFormat } from './tools';
 
@@ -63,6 +63,7 @@ export async function receiveMp4(url: string, ids: string[], bin: Binaries, work
 
 type Stream = {
   index: number; codec_type: string; codec_name: string; width?: number; height?: number; pix_fmt?: string;
+  r_frame_rate?: string; avg_frame_rate?: string; field_order?: string;
   color_transfer?: string; color_primaries?: string; color_space?: string; color_range?: string;
   side_data_list?: { side_data_type: string }[];
   disposition?: { attached_pic?: number };
@@ -89,17 +90,28 @@ export function processingProgress(report: Progress, duration: number) {
 
 const gpuEncoders = ['h264_nvenc', 'h264_qsv', 'h264_amf'];
 const gpuNames: Record<string, string> = { h264_nvenc: 'NVIDIA NVENC', h264_qsv: 'Intel Quick Sync', h264_amf: 'AMD AMF' };
+const gpuCache = new Map<string, string>();
 function videoEncoder(encoder: string) {
   return ['-c:v', encoder, '-pix_fmt', 'yuv420p', ...(encoder === 'libx264' ? ['-preset','veryfast','-threads:v','2'] : [])];
 }
 
-async function availableGpu(bin: Binaries, width: number, height: number, signal: AbortSignal) {
+async function availableGpu(bin: Binaries, video: Stream, hdr: boolean, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const info = await stat(bin.ffmpeg);
+  const fps = video.r_frame_rate && /^[1-9]\d{0,6}\/[1-9]\d{0,6}$/.test(video.r_frame_rate) ? video.r_frame_rate : '60';
+  const key = JSON.stringify([bin.ffmpeg, info.size, info.mtimeMs, video.width, video.height, fps,
+    video.codec_name, video.pix_fmt, video.field_order, hdr, video.color_space, video.color_primaries,
+    video.color_transfer, video.color_range, 'h264/yuv420p']);
+  const cached = gpuCache.get(key);
+  if (cached) return { encoder: cached, key };
   for (const encoder of gpuEncoders) {
     try {
-      await run(bin.ffmpeg, ['-nostdin','-v','error','-f','lavfi','-i','color=s=' + width + 'x' + height + ':r=60',
+      await run(bin.ffmpeg, ['-nostdin','-v','error','-f','lavfi','-i','color=s=' + video.width + 'x' + video.height + ':r=' + fps,
         '-frames:v','2', ...videoEncoder(encoder), '-f','null','-'],
       AbortSignal.any([signal, AbortSignal.timeout(4500)]));
-      return encoder;
+      if (gpuCache.size >= 32) gpuCache.delete(gpuCache.keys().next().value!);
+      gpuCache.set(key, encoder);
+      return { encoder, key };
     } catch { signal.throwIfAborted(); }
   }
   return undefined;
@@ -110,7 +122,8 @@ const hdrFilters = 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tone
 const isKnownColor = (value?: string) => Boolean(value && !['unknown', 'unspecified', 'reserved'].includes(value));
 
 export async function makeYoutubeMp4(files: string[], options: Pick<JobInput, 'mode' | 'gpu'>, bin: Binaries, work: string,
-    report: Progress, signal: AbortSignal, expectedHeight?: number, durationHint = 0) {
+    report: Progress, signal: AbortSignal, expectedHeight?: number, durationHint = 0,
+    onOutput?: (quality: VideoQuality) => void) {
   report({ phase: 'probing', progress: null, eta: null, speed: '' });
   const [source, separateAudio] = await Promise.all(files.map(file => probe(file, bin, signal)));
   const video = source.streams.find(stream => stream.codec_type === 'video' && !stream.disposition?.attached_pic);
@@ -122,6 +135,15 @@ export async function makeYoutubeMp4(files: string[], options: Pick<JobInput, 'm
   const dolby = video.side_data_list?.some(data => /dovi|dolby vision/i.test(data.side_data_type));
   const compatible = options.mode === 'compatible';
   const encodeVideo = compatible && (video.codec_name !== 'h264' || video.pix_fmt !== 'yuv420p' || hdr || dolby);
+  const outputQuality = (stream: Stream, highRange: boolean) => {
+    if (!stream.height || !onOutput) return;
+    const parseRate = (rate: string | undefined) => {
+      const [a, b] = (rate ?? '').split('/').map(Number);
+      const fps = a / (b ?? 1);
+      return Number.isFinite(fps) && fps > 0 ? fps : undefined;
+    };
+    onOutput({ height: stream.height, fps: parseRate(stream.avg_frame_rate) ?? parseRate(stream.r_frame_rate), hdr: highRange });
+  };
   const encodeAudio = Boolean(audio && (compatible ? audio.codec_name !== 'aac' :
     !['aac','alac','mp3','opus','ac3','eac3'].includes(audio.codec_name)));
   if (!compatible && !mp4Video(video.codec_name)) {
@@ -136,7 +158,10 @@ export async function makeYoutubeMp4(files: string[], options: Pick<JobInput, 'm
 
   if (files.length === 1 && !encodeVideo && !encodeAudio && /\.mp4$/i.test(files[0]) &&
       source.format?.format_name?.split(',').includes('mp4') &&
-      source.streams.every(stream => stream === video || stream === audio)) return files[0];
+      source.streams.every(stream => stream === video || stream === audio)) {
+    outputQuality(video, hdr || Boolean(dolby));
+    return files[0];
+  }
 
   const result = join(work, 'result.mp4');
   const duration = Number(source.format?.duration ?? durationHint);
@@ -144,9 +169,12 @@ export async function makeYoutubeMp4(files: string[], options: Pick<JobInput, 'm
   const hdrNotice = encodeVideo && hdr ? 'HDR을 SDR로 변환합니다.' : '';
   let notice = hdrNotice;
   let gpu: string | undefined;
+  let gpuKey: string | undefined;
   if (encodeVideo && options.gpu) {
     report({ phase: 'checking_gpu', notice: hdrNotice });
-    gpu = await availableGpu(bin, video.width!, video.height!, signal);
+    const available = await availableGpu(bin, video, hdr, signal);
+    gpu = available?.encoder;
+    gpuKey = available?.key;
     const gpuNotice = gpu ? gpuNames[gpu] + '로 인코딩합니다.' : '사용 가능한 GPU 인코더가 없어 CPU로 처리합니다.';
     notice = [hdrNotice, gpuNotice].filter(Boolean).join(' ');
   }
@@ -172,6 +200,7 @@ export async function makeYoutubeMp4(files: string[], options: Pick<JobInput, 'm
         error instanceof Failure ? error.detail : undefined);
       throw error;
     }
+    if (gpuKey) gpuCache.delete(gpuKey);
     await rm(result, { force: true });
     notice = [hdrNotice, 'GPU 인코딩에 실패해 CPU로 다시 처리합니다.'].filter(Boolean).join(' ');
     await mux();
@@ -185,6 +214,9 @@ export async function makeYoutubeMp4(files: string[], options: Pick<JobInput, 'm
         (dolby && !output.side_data_list?.some(data => /dovi|dolby vision/i.test(data.side_data_type)))) {
       throw new Failure('원본 영상의 코덱 또는 색상 정보를 보존할 수 없습니다. 호환성 우선 모드를 선택하세요.');
     }
+    outputQuality(output, hdr || Boolean(dolby));
+  } else {
+    outputQuality(video, false);
   }
   return result;
 }

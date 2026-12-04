@@ -1,12 +1,15 @@
 import { app, BrowserWindow, dialog, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Binaries } from './media';
+import { freeSpace } from './media';
 import type { AppUpdate, Settings, UpdateState } from './types';
 import { checkAppRelease, checkYtRelease, downloadApp, installYt, releasePage, type Asset } from './releases';
 import { compareVersions, digest, Failure, run } from './tools';
+import { cleanWorkDirectories, ensureWorkDirectory } from './local-work';
+import { pruneCachedYt, recoverCachedYt } from './yt-binary';
 
 async function distribution(): Promise<AppUpdate['mode']> {
   if (process.env.PORTABLE_EXECUTABLE_FILE) return 'portable';
@@ -59,11 +62,10 @@ export class Updater {
         latestYt: typeof saved.latestYt === 'string' && /^\d{4}\.\d{2}\.\d{2}(?:\.\d{1,3})?$/.test(saved.latestYt) ? saved.latestYt : undefined,
       });
     } catch {}
-    for (const [dir, prefix] of [[this.folder, '.yt-'], [this.staging, '.app-']]) {
-      const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-      await Promise.all(entries.filter(item => item.isDirectory() && item.name.startsWith(prefix))
-        .map(item => rm(join(dir, item.name), { recursive: true, force: true }).catch(() => {})));
-    }
+    await Promise.all([
+      recoverCachedYt(this.folder).then(() => cleanWorkDirectories(this.folder, /^\.yt-[a-z0-9]{6}$/i)),
+      cleanWorkDirectories(this.staging, /^\.app-[a-z0-9]{6}$/i),
+    ]);
   }
 
   private async saveCheck() {
@@ -104,11 +106,15 @@ export class Updater {
       if (ytRelease && (result['yt-dlp'] === '실행할 수 없음' || compareVersions(ytRelease.version, result['yt-dlp']) > 0)) {
         this.report({ message: 'yt-dlp 업데이트를 다운로드하고 있습니다.' });
         try {
-          this.bin.yt = await installYt(ytRelease, this.folder, AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
-            progress => this.report({ progress }));
+          await ensureWorkDirectory(this.folder);
+          await freeSpace(this.folder, ytRelease.bytes);
+          this.bin.yt = await installYt(ytRelease, this.folder, signal, progress => this.report({ progress }));
+          this.bin.ytVersion = ytRelease.version;
           this.report({ versions: { ...result, 'yt-dlp': ytRelease.version }, notice: 'yt-dlp를 업데이트했습니다.' });
-        } catch {
-          this.report({ notice: 'yt-dlp 업데이트를 완료하지 못했습니다. 기존 버전으로 계속합니다.' });
+          await pruneCachedYt(this.folder, ytRelease.version, AbortSignal.timeout(3000)).catch(() => {});
+        } catch (error) {
+          this.report({ notice: error instanceof Failure ? error.message :
+            'yt-dlp 업데이트를 완료하지 못했습니다. 기존 버전으로 계속합니다.' });
         }
       }
       signal.throwIfAborted();
@@ -154,15 +160,23 @@ export class Updater {
         target = destination.filePath;
       }
       this.report({ busy: true, canSkip: true, progress: null, notice: undefined, message: 'Media Downloader 업데이트를 다운로드하고 있습니다.' });
-      const parent = target ? dirname(target) : this.staging;
-      await mkdir(parent, { recursive: true });
-      work = await mkdtemp(join(parent, '.app-'));
+      await ensureWorkDirectory(this.staging);
+      if (target) {
+        const parent = dirname(target);
+        const [sourceVolume, targetVolume] = await Promise.all([stat(this.staging), stat(parent)]);
+        await freeSpace(this.staging, file.bytes * (sourceVolume.dev === targetVolume.dev ? 2 : 1));
+        if (sourceVolume.dev !== targetVolume.dev) await freeSpace(parent, file.bytes);
+      } else await freeSpace(this.staging, file.bytes);
+      work = await mkdtemp(join(this.staging, '.app-'));
       const exe = join(work, file.name);
-      await downloadApp(offer.version, file, exe, AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]),
-        progress => this.report({ progress }));
+      await downloadApp(offer.version, file, exe, controller.signal, progress => this.report({ progress }));
       if (target) {
         controller.signal.throwIfAborted();
         await copyFile(exe, target, constants.COPYFILE_EXCL);
+        if (controller.signal.aborted) {
+          await rm(target, { force: true });
+          controller.signal.throwIfAborted();
+        }
         this.report({ notice: '새 포터블 파일을 저장했습니다.' });
         this.dismiss();
         shell.showItemInFolder(target);

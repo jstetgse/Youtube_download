@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import type { Video } from './types';
-import { videoId } from '../../lib/youtube';
+import { videoId } from './youtube';
 
 export class Failure extends Error {
   constructor(message: string, public detail?: string) { super(message); }
@@ -57,7 +57,7 @@ export function canonical(url: string) {
 }
 export type RawFormat = {
   format_id: string; height?: number; fps?: number; dynamic_range?: string;
-  ext?: string; vcodec?: string; acodec?: string; language_preference?: number;
+  ext?: string; vcodec?: string; acodec?: string; language_preference?: number; filesize?: number; filesize_approx?: number;
 };
 export type Analyzed = { video: Video; formats: RawFormat[] };
 export function youtubeArgs(deno: string) {
@@ -70,7 +70,11 @@ export async function inspect(url: string, yt: string, deno: string, signal: Abo
   if (data.id !== target.id || data.is_live || data.live_status === 'is_upcoming' || !Number.isFinite(data.duration)) {
     throw new Failure('재생 시간이 확인되는 단일 영상만 지원합니다.');
   }
-  const formats = (Array.isArray(data.formats) ? data.formats : []) as RawFormat[];
+  const tracks: unknown[] = Array.isArray(data.formats) ? data.formats : [];
+  const formats = tracks.filter((track): track is RawFormat =>
+    !!track && typeof track === 'object' && 'format_id' in track && typeof track.format_id === 'string',
+  ).map(({ format_id, height, fps, dynamic_range, ext, vcodec, acodec, language_preference, filesize, filesize_approx }: RawFormat) =>
+    ({ format_id, height, fps, dynamic_range, ext, vcodec, acodec, language_preference, filesize, filesize_approx }));
   const videoFormats = formats.filter((item) => item.vcodec && item.vcodec !== 'none' &&
     Number.isInteger(item.height) && item.height! > 0 && item.height! <= 2160);
   const heights = [...new Set(videoFormats.map((item) => item.height!))].sort((a, b) => b - a);

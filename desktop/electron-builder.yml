@@ -8,6 +8,8 @@ files:
   - dist/**
   - package.json
 extraResources:
+  - from: assets/icon.ico
+    to: icon.ico
   - from: tools-bin
     to: tools
   - from: notices
