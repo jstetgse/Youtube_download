@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { boundedBody, checkedFetch, field, imageKey, mbid, type MusicBrainz } from './music';
-import type { MusicCover } from './types';
+import { albumBounds, boundedRect, squareBounds } from './cover-crop';
+import { youtubeThumbnail, type Analyzed } from './tools';
+import type { CoverMode, CoverRect, MusicCover } from './types';
 
 const maxSource = 8 * 1024 * 1024;
 const maxCover = 1024 * 1024;
@@ -21,8 +23,28 @@ export function pictureFormat(bytes: Buffer) {
   if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'png';
 }
 
+function encodedSize(data: Buffer) {
+  if (pictureFormat(data) === 'png' && data.length >= 24) return [data.readUInt32BE(16), data.readUInt32BE(20)];
+  if (pictureFormat(data) !== 'jpg') return [];
+  let at = 2;
+  while (at + 4 < data.length && data[at++] === 255) {
+    while (at < data.length && data[at] === 255) at++;
+    const marker = data[at++];
+    if (at + 7 >= data.length || marker === 0xda || marker === 0xd9) break;
+    const length = data.readUInt16BE(at);
+    if (length < 2 || at + length > data.length) break;
+    if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker) && length >= 8) {
+      return [data.readUInt16BE(at + 5), data.readUInt16BE(at + 3)];
+    }
+    at += length;
+  }
+  return [];
+}
+
 export class MusicArt {
   private readonly keys = new Map<string, MusicCover>();
+  private readonly recent = new Map<string, number>();
+  private readonly editors = new Map<string, string[]>();
   private loaded?: Promise<void>;
   private tail = Promise.resolve();
   constructor(private readonly folder: string, private readonly agent: string,
@@ -35,6 +57,18 @@ export class MusicArt {
   }
 
   private index() { return join(this.folder, 'index.json'); }
+
+  pins(editor: string, covers: MusicCover[]) {
+    if (!covers.length) { this.editors.delete(editor); return; }
+    this.editors.set(editor, [...new Set(covers.flatMap(cover => [cover.key, cover.original?.key]).filter((key): key is string => Boolean(key)))]);
+    if (this.editors.size > 16) this.editors.delete(this.editors.keys().next().value!);
+  }
+
+  private protect(key: string) {
+    this.recent.delete(key);
+    this.recent.set(key, Date.now() + 60_000);
+    if (this.recent.size > 64) this.recent.delete(this.recent.keys().next().value!);
+  }
 
   private loadIndex() {
     return this.loaded ??= this.serial(async () => {
@@ -60,8 +94,9 @@ export class MusicArt {
     const path = join(this.folder, key + '.jpg');
     try {
       const stat = await lstat(path);
-      if (!stat.isFile() || stat.size > maxCover) return;
+      if (!stat.isFile() || stat.size > maxSource) return;
       const bytes = await readFile(path);
+      if (createHash('sha256').update(bytes).digest('hex') !== key) return;
       const now = new Date();
       void utimes(path, now, now).catch(() => {});
       return bytes;
@@ -69,7 +104,12 @@ export class MusicArt {
   }
 
   private async prune(incoming: number, all = false, keep?: string) {
-    const pinned = this.protectedKeys();
+    const pinned = new Set([...this.protectedKeys(), ...[...this.editors.values()].flat()]);
+    const now = Date.now();
+    for (const [key, expiry] of this.recent) {
+      if (expiry > now) pinned.add(key);
+      else this.recent.delete(key);
+    }
     const entries = await Promise.all((await readdir(this.folder)).filter(name => /^[a-f0-9]{64}\.jpg$/.test(name))
       .map(async name => {
         const { size, mtimeMs } = await lstat(join(this.folder, name));
@@ -94,41 +134,95 @@ export class MusicArt {
     });
   }
 
-  private async store(data: Buffer, source: MusicCover['source']) {
-    if (!pictureFormat(data)) throw new Error('Unsupported picture');
-    const image = nativeImage.createFromBuffer(data);
-    if (image.isEmpty()) throw new Error('Invalid picture');
-    const { width, height } = image.getSize();
-    if (width * height > 36_000_000) throw new Error('Picture too large');
-    const options = width >= height ? { width: 500 } : { height: 500 };
-    const jpg = (Math.max(width, height) > 500 ? image.resize({ ...options, quality: 'best' }) : image).toJPEG(88);
-    if (!jpg.length || jpg.length > maxCover) throw new Error('Invalid cover size');
+  private async store(jpg: Buffer, protect = true) {
+    if (!jpg.length || jpg.length > maxSource) throw new Error('Invalid cover size');
     const key = createHash('sha256').update(jpg).digest('hex');
-    return this.serial(async (): Promise<MusicCover> => {
+    return this.serial(async () => {
       await mkdir(this.folder, { recursive: true });
       const name = key + '.jpg';
       const path = join(this.folder, name);
       if (!await this.read(key)) {
         await this.prune(jpg.length, false, name);
-        await writeFile(path, jpg, { flag: 'wx' });
+        if ((await lstat(path).catch(() => undefined))?.isFile()) {
+          const partial = path + '.partial';
+          await writeFile(partial, jpg, { flag: 'wx' });
+          try { await rename(partial, path); } finally { await rm(partial, { force: true }); }
+        } else await writeFile(path, jpg, { flag: 'wx' });
       }
-      return { key, source };
+      if (protect) this.protect(key);
+      return key;
     });
   }
 
-  custom(path: string) { return readPicture(path).then(data => this.store(data, 'custom')); }
+  private decode(data: Buffer) {
+    const [encodedWidth, encodedHeight] = encodedSize(data);
+    if (!encodedWidth || !encodedHeight || encodedWidth * encodedHeight > 24_000_000 || data.length > maxSource) {
+      throw new Error('Unsupported picture');
+    }
+    const image = nativeImage.createFromBuffer(data);
+    const { width, height } = image.getSize();
+    if (image.isEmpty() || width * height > 24_000_000) throw new Error('Invalid picture');
+    return image;
+  }
+
+  private auto(image: Electron.NativeImage) {
+    const { width, height } = image.getSize();
+    if (width === height) return;
+    const small = Math.max(width, height) > 256 ? image.resize(width >= height ? { width: 256 } : { height: 256 }) : image;
+    const sample = small.getSize();
+    const bounds = albumBounds(small.toBitmap(), sample.width, sample.height);
+    if (!bounds) return;
+    const x = Math.floor(bounds.x * width / sample.width), y = Math.floor(bounds.y * height / sample.height);
+    return { x, y, width: Math.ceil((bounds.x + bounds.width) * width / sample.width) - x,
+      height: Math.ceil((bounds.y + bounds.height) * height / sample.height) - y };
+  }
+
+  private async prepared(data: Buffer, source: MusicCover['source'], mode: CoverMode, rect?: CoverRect): Promise<MusicCover> {
+    const image = this.decode(data);
+    const { width, height } = image.getSize();
+    const crop = mode === 'manual' ? boundedRect(rect, width, height) :
+      mode === 'square' ? squareBounds(width, height) : mode === 'auto' && source !== 'archive' ? this.auto(image) : undefined;
+    if (mode === 'manual' && !crop) throw new Error('Invalid crop rectangle');
+    const originalBytes = pictureFormat(data) === 'jpg' ? data : image.toJPEG(95);
+    const original = { key: await this.store(originalBytes), width, height };
+    let result = crop && (crop.width !== width || crop.height !== height) ? image.crop(crop) : image;
+    let jpg = result === image ? originalBytes : result.toJPEG(94);
+    if (jpg.length > maxCover) jpg = result.toJPEG(90);
+    if (jpg.length > maxCover && source !== 'archive') {
+      const size = result.getSize();
+      if (Math.max(size.width, size.height) > 1200) {
+        result = result.resize(size.width >= size.height ? { width: 1200, quality: 'best' } : { height: 1200, quality: 'best' });
+        jpg = result.toJPEG(91);
+      }
+    }
+    if (jpg.length > maxCover) throw new Error('Cover exceeds APIC size limit');
+    return { key: await this.store(jpg), source, original, ...result.getSize(), rect: crop, mode };
+  }
+
+  async crop(cover: MusicCover, mode: CoverMode, rect?: CoverRect) {
+    const data = await this.read(cover.original?.key ?? cover.key);
+    if (!data) throw new Error('Cover is unavailable');
+    return this.prepared(data, cover.source, mode, rect);
+  }
+
+  custom(path: string) { return readPicture(path).then(data => this.prepared(data, 'custom', 'original')); }
 
   private async remote(url: URL, source: MusicCover['source'], allowed: (host: string) => boolean, signal: AbortSignal) {
     await this.loadIndex();
     signal.throwIfAborted();
-    const known = this.keys.get(url.href);
-    if (known && await this.read(known.key)) return known;
+    const indexKey = 'v2:' + source + ':' + createHash('sha256').update(url.href).digest('hex');
+    const known = this.keys.get(indexKey);
+    if (known && await this.read(known.key) && (!known.original || await this.read(known.original.key))) {
+      this.protect(known.key);
+      if (known.original) this.protect(known.original.key);
+      return known;
+    }
     const data = await boundedBody(await checkedFetch(url, signal, this.agent, allowed), maxSource);
     signal.throwIfAborted();
-    const result = await this.store(data, source);
+    const result = await this.prepared(data, source, source === 'youtube' ? 'auto' : 'original');
     await this.serial(async () => {
       if (this.keys.size >= 512) this.keys.delete(this.keys.keys().next().value!);
-      this.keys.set(url.href, result);
+      this.keys.set(indexKey, result);
       await this.saveIndex().catch(() => {});
     });
     return result;
@@ -139,10 +233,31 @@ export class MusicArt {
     return this.remote(new URL('https://coverartarchive.org/release/' + id + '/front-500'), 'archive', archiveHost, signal);
   }
 
-  youtube(id: string, signal: AbortSignal) {
-    if (!/^[\w-]{11}$/.test(id)) throw new Error('Invalid video');
-    return this.remote(new URL('https://i.ytimg.com/vi/' + id + '/hqdefault.jpg'), 'youtube', host => host === 'i.ytimg.com', signal);
+  async youtube(analysis: Analyzed, signal: AbortSignal) {
+    const { id } = analysis.video;
+    if (!/^[\w-]{11}$/.test(id)) return;
+    const areas = (item: { width?: number; height?: number }) => (item.width ?? 0) * (item.height ?? 0);
+    const candidates = (analysis.thumbnails ?? []).filter(item => youtubeThumbnail(item.url, id));
+    const square = candidates.filter(item => (item.width ?? 0) >= 500 && item.width === item.height);
+    const best = candidates.filter(item => item.width !== item.height && (item.height ?? 0) >= 500);
+    const endpoint = 'https://i.ytimg.com/vi/' + id + '/';
+    const urls = [...new Set([...square.sort((a, b) => areas(b) - areas(a)).slice(0, 2).map(item => item.url),
+      ...best.sort((a, b) => areas(b) - areas(a)).slice(0, 2).map(item => item.url), endpoint + 'maxresdefault.jpg', endpoint + 'hqdefault.jpg'])];
+    let bestImage: MusicCover | undefined;
+    for (const url of urls) {
+      if (signal.aborted) break;
+      const attempt = AbortSignal.any([signal, AbortSignal.timeout(2200)]);
+      const address = new URL(url);
+      const cover = await this.remote(address, 'youtube', host => host === address.hostname, attempt).catch(() => undefined);
+      if (!cover) continue;
+      const { width = 0, height = 0 } = cover;
+      if (Math.min(width, height) >= 500 && (width === height || cover.rect)) return cover;
+      if (!bestImage || Math.min(width, height) > Math.min(bestImage.width ?? 0, bestImage.height ?? 0)) bestImage = cover;
+    }
+    return bestImage;
   }
+
+  frame(data: Buffer) { return this.prepared(data, 'frame', 'auto'); }
 }
 
 export async function artistPortrait(artistId: string, mb: MusicBrainz, signal: AbortSignal) {

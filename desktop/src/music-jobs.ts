@@ -1,11 +1,13 @@
-import { rm, stat, writeFile } from 'node:fs/promises';
-import { extname } from 'node:path';
+import { nativeImage } from 'electron';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { freeSpace } from './media';
 import { MusicBrainz } from './music';
 import { artistPortrait, MusicArt } from './music-art';
 import { tagMp3 } from './music-tags';
-import type { Analyzed } from './tools';
+import { safeInput } from './mp4';
+import { run, type Analyzed } from './tools';
 import type { MusicOptions, MusicPreview, SavedMusic } from './types';
 
 export class MusicJobs {
@@ -30,27 +32,56 @@ export class MusicJobs {
       const preview = options.draft ? undefined : await this.preview(analysis, signal);
       const draft = options.draft ?? preview!.draft;
       const tags = draft.tags;
-      const picture = options.cover === 'none' ? undefined : options.cover === 'youtube'
-        ? await this.art.youtube(analysis.video.id, signal).catch(() => undefined) : draft.cover;
-      const wantsCover = options.cover !== 'none' && Boolean(draft.cover || options.cover === 'youtube');
+      const allowFallback = options.cover === 'youtube' && !draft.cover;
+      const wantsCover = options.cover !== 'none' && Boolean(draft.cover || allowFallback);
+      const picture = wantsCover ? (async () => {
+        const picked = draft.cover ?? await this.art.youtube(analysis, signal);
+        const bytes = picked && await this.art.read(picked.key);
+        return bytes && bytes.length <= 1024 * 1024 ? bytes : undefined;
+      })().catch(() => undefined) : undefined;
       const portraitTask = options.portrait && draft.artistId
         ? artistPortrait(draft.artistId, this.brainz, signal).catch(() => undefined) : undefined;
-      const cover = picture && await this.art.read(picture.key);
-      return { tags, cover, wantsCover, status: preview?.status, portraitTask };
+      return { tags, picture, wantsCover, allowFallback, status: preview?.status, portraitTask };
     })().catch(() => undefined);
     return { task, stop };
   }
 
-  async finish(input: string, folder: string, ffmpeg: string, request: ReturnType<MusicJobs['begin']>, parent: AbortSignal) {
+  private async frames(ffmpeg: string, source: { path: string; duration: number }, folder: string, parent: AbortSignal) {
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(2600)]);
+    const frames: Buffer[] = [];
+    for (const fraction of [.18, .4, .64]) {
+      signal.throwIfAborted();
+      const path = join(folder, 'cover-frame-' + fraction + '.jpg');
+      await run(ffmpeg, ['-nostdin', '-v', 'error', '-ss', String(source.duration * fraction), ...safeInput,
+        '-i', source.path, '-map', '0:V:0', '-frames:v', '1', '-vf', "scale=w='min(1200,iw)':h=-2", '-q:v', '2', path], signal);
+      if ((await stat(path)).size > 8 * 1024 * 1024) return;
+      const bytes = await readFile(path);
+      const pixels = nativeImage.createFromBuffer(bytes).resize({ width: 24, height: 24 }).toBitmap();
+      if (!pixels.length) continue;
+      if (frames.some(prior => prior.length === pixels.length && pixels.reduce((delta, value, i) =>
+        delta + Math.abs(value - prior[i]), 0) / pixels.length <= 6)) {
+        const cover = await this.art.frame(bytes);
+        if (cover.rect || cover.width === cover.height) return this.art.read(cover.key);
+      }
+      frames.push(pixels);
+    }
+  }
+
+  async finish(input: string, folder: string, ffmpeg: string, request: ReturnType<MusicJobs['begin']>, parent: AbortSignal,
+      source?: { path: string; duration: number }) {
     const wait = new AbortController();
     const timeout = delay(2000, undefined, { signal: AbortSignal.any([wait.signal, parent]), ref: false });
-    const music = await Promise.race([request.task, timeout]).finally(() => wait.abort());
+    const music = await Promise.race([request.task, timeout]);
+    const remote = music?.picture && await Promise.race([music.picture, timeout]).finally(() => wait.abort());
+    wait.abort();
     parent.throwIfAborted();
     if (!music) {
       request.stop.abort();
       return { path: input, summary: { notice: '음악 정보를 제시간에 가져오지 못해 MP3만 저장했습니다.' } as SavedMusic };
     }
-    const { tags, cover, status, wantsCover, portraitTask } = music;
+    const { tags, status, wantsCover, portraitTask } = music;
+    const cover = remote ?? (music.allowFallback && source ? await this.frames(ffmpeg, source, folder, parent).catch(() => undefined) : undefined);
+    parent.throwIfAborted();
     const notice = wantsCover && !cover ? '선택한 커버를 가져오지 못했습니다.' :
       status === 'choose' ? '앨범 판본이 여러 개여서 확인된 곡 정보만 저장했습니다.' :
         status === 'unmatched' || status === 'unavailable' ? '정식 음악 정보를 확인하지 못했습니다.' : undefined;

@@ -1,10 +1,23 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Analyzed } from './tools';
-import type { MusicDraft, MusicEdition, MusicOptions, MusicPreview, MusicTags, SavedMusic } from './types';
+import type { MusicCover, MusicDraft, MusicEdition, MusicOptions, MusicPreview, MusicTags, SavedMusic } from './types';
+import { boundedRect } from './cover-crop';
 
 export const mbid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const imageKey = /^[0-9a-f]{64}$/;
 export const tagFields = ['title', 'artist', 'album', 'albumArtist', 'year', 'track', 'genre', 'composer'] as const;
+
+export function musicCover(value: unknown): MusicCover | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { key, source, original, width, height, rect, mode } = value as MusicCover;
+  if (typeof key !== 'string' || !imageKey.test(key) || !['archive', 'youtube', 'custom', 'frame'].includes(source)) return;
+  const size = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= 24000;
+  const origin = original && typeof original.key === 'string' && imageKey.test(original.key) &&
+    size(original.width) && size(original.height) ? { key: original.key, width: original.width, height: original.height } : undefined;
+  return { key, source, original: origin, width: size(width) ? width : undefined, height: size(height) ? height : undefined,
+    rect: origin ? boundedRect(rect, origin.width, origin.height) : undefined,
+    mode: mode && ['original', 'auto', 'square', 'manual'].includes(mode) ? mode : undefined };
+}
 
 export function field(value: unknown, max = 256) {
   return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) || undefined : undefined;
@@ -21,9 +34,7 @@ export function musicOptions(value: unknown): MusicOptions | undefined {
     const text = field(draft.tags[key]);
     if (text && (key !== 'year' || /^\d{4}$/.test(text)) && (key !== 'track' || /^\d{1,4}(?:\/\d{1,4})?$/.test(text))) tags[key] = text;
   }
-  const img = draft.cover;
-  return { cover, portrait, draft: { tags, cover: img && typeof img.key === 'string' && imageKey.test(img.key) &&
-    ['archive', 'youtube', 'custom'].includes(img.source) ? { key: img.key, source: img.source } : undefined,
+  return { cover, portrait, draft: { tags, cover: musicCover(draft.cover),
   artistId: typeof draft.artistId === 'string' && mbid.test(draft.artistId) ? draft.artistId : undefined } };
 }
 

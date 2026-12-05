@@ -13,7 +13,7 @@ import { bundledYtVersion, cachedYtFile, cachedYtVersions } from './yt-binary';
 import { freeSpace, publish, qualities, render, type Binaries } from './media';
 import { Updater } from './updater';
 import { DownloadQueue, queueMedia, type QueueEntry } from './queue';
-import { imageKey, mbid, musicOptions, savedMusic } from './music';
+import { imageKey, mbid, musicCover, musicOptions, savedMusic } from './music';
 import { MusicJobs, savePortrait } from './music-jobs';
 import { embeddedCover } from './music-tags';
 import type { Job, JobInput, QueueAdd, QueueProgress, QueueRow, RecordItem, Reply, Settings, UpdateState } from './types';
@@ -161,6 +161,7 @@ function runJob(options: JobInput, folder: string, queued?: QueueEntry) {
   let title = '';
   let media = queued?.media;
   let music: ReturnType<MusicJobs['begin']> | undefined;
+  let musicVideo: { path: string; duration: number } | undefined;
   let outcome: Pick<QueueRow, 'status' | 'item' | 'error' | 'detail'> | undefined;
   const report = (update: Partial<Job>) => {
     const now = Date.now();
@@ -191,12 +192,13 @@ function runJob(options: JobInput, folder: string, queued?: QueueEntry) {
         outputFolder: folder,
         onVideo: video => { title = video.title; media = queueMedia(video); },
         onMusic: options.music ? analysis => { music = musicJobs.begin(analysis, options.music!, stop.signal); } : undefined,
+        onMusicVideo: options.music ? (path, duration) => { musicVideo = { path, duration }; } : undefined,
         onOutput: output => { if (media) media = queueMedia({ ...media, output }); },
       });
       let finishedMusic: Awaited<ReturnType<MusicJobs['finish']>> | undefined;
       if (music) {
         report({ phase: 'tagging', progress: null, eta: null, speed: '' });
-        finishedMusic = await musicJobs.finish(result, work, binaries.ffmpeg, music, stop.signal);
+        finishedMusic = await musicJobs.finish(result, work, binaries.ffmpeg, music, stop.signal, musicVideo);
         result = finishedMusic.path;
         if (media) media = { ...media, music: finishedMusic.summary };
       }
@@ -318,6 +320,28 @@ async function initialize() {
     const result = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: '앨범 커버', extensions: ['png', 'jpg', 'jpeg'] }] });
     if (result.canceled || !result.filePaths[0]) return;
     return musicJobs.art.custom(result.filePaths[0]).catch(() => { throw new Failure('8 MB 이하의 JPEG 또는 PNG 이미지를 선택하세요.'); });
+  });
+  handle('music-youtube-cover', async value => {
+    const { url, id } = (value ?? {}) as { url?: string; id?: string };
+    const row = id === undefined ? undefined : queue.musicRow(text(id, 64));
+    if (id !== undefined ? !row?.options.music : !settings.musicTagging) throw new Failure('음악 정보 자동 추가를 먼저 켜세요.');
+    const target = row ? 'https://www.youtube.com/watch?v=' + row.videoId : canonical(text(url, 2048)).url;
+    const signal = AbortSignal.timeout(12000);
+    const { analysis } = await analysisCache.get(target, bin.ytVersion, signal);
+    return musicJobs.art.youtube(analysis, signal);
+  });
+  handle('music-crop', async value => {
+    const { cover, mode, rect } = (value ?? {}) as Partial<Parameters<import('./types').Desktop['musicCrop']>[0]>;
+    const selected = musicCover(cover);
+    if (!selected || (mode !== 'original' && mode !== 'auto' && mode !== 'square' && mode !== 'manual')) {
+      throw new Failure('이미지 처리 방식을 확인하세요.');
+    }
+    return musicJobs.art.crop(selected, mode, rect).catch(() => { throw new Failure('커버를 처리할 수 없습니다. 이미지나 크롭 영역을 확인하세요.'); });
+  });
+  handle('music-cover-pins', value => {
+    const { editor, covers } = (value ?? {}) as { editor?: string; covers?: unknown[] };
+    if (typeof editor !== 'string' || !mbid.test(editor) || !Array.isArray(covers) || covers.length > 3) throw new Failure('커버 세션을 확인하세요.');
+    musicJobs.art.pins(editor, covers.map(musicCover).filter(cover => cover !== undefined));
   });
   handle('music-cache-clear', () => musicJobs.art.clear());
   handle('music-queue-edit', async value => {

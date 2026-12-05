@@ -261,7 +261,10 @@ export class DownloadQueue {
 
   musicCovers() {
     return new Set(this.data.rows.filter(row => row.status !== 'done')
-      .flatMap(row => row.options.music?.draft?.cover?.key ?? []));
+      .flatMap(row => {
+        const cover = row.options.music?.draft?.cover;
+        return cover ? [cover.key, ...(cover.original ? [cover.original.key] : [])] : [];
+      }));
   }
 
   editMusic(id: string, music: MusicOptions | undefined) {

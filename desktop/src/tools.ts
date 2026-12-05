@@ -59,7 +59,20 @@ export type RawFormat = {
   format_id: string; height?: number; fps?: number; dynamic_range?: string;
   ext?: string; vcodec?: string; acodec?: string; language_preference?: number; filesize?: number; filesize_approx?: number;
 };
-export type Analyzed = { video: Video; formats: RawFormat[]; music?: MusicSource };
+export type Thumbnail = { url: string; width?: number; height?: number };
+export type Analyzed = { video: Video; formats: RawFormat[]; music?: MusicSource; thumbnails?: Thumbnail[] };
+
+export function youtubeThumbnail(value: unknown, id: string) {
+  if (typeof value !== 'string' || value.length > 2048) return;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return;
+    if (url.hostname === 'i.ytimg.com' && url.pathname.startsWith('/vi/' + id + '/') && /\.jpg$/i.test(url.pathname)) return url;
+    // YouTube Music's square artwork uses an opaque image ID from the validated video response.
+    if (url.hostname === 'yt3.googleusercontent.com' && !url.search &&
+      /^\/[\w-]{20,400}=w\d{1,4}-h\d{1,4}(?:-[a-z0-9]+)*-rj$/i.test(url.pathname)) return url;
+  } catch {}
+}
 export function youtubeArgs(deno: string) {
   return ['--ignore-config', '--no-playlist', '--no-cache-dir', '--no-remote-components',
     '--js-runtimes', 'deno:' + deno, '--socket-timeout', '12', '--retries', '1', '--extractor-retries', '1'];
@@ -82,7 +95,14 @@ export async function inspect(url: string, yt: string, deno: string, signal: Abo
   const field = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim().slice(0, 250) : undefined;
   const artists = Array.isArray(data.artists) ? data.artists.map(field).filter(Boolean).slice(0, 20).join(', ') : '';
   const music = { track: field(data.track), artist: field(artists) ?? field(data.artist), album: field(data.album) };
-  return { music, video: { id: target.id, title: String(data.title ?? target.id), channel: String(data.channel ?? data.uploader ?? ''),
+  const dimensions = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 8192 ? value : undefined;
+  const thumbnails: Thumbnail[] = Array.isArray(data.thumbnails) ? data.thumbnails.slice(0, 75).flatMap((value: unknown) => {
+    if (!value || typeof value !== 'object') return [];
+    const item = value as Partial<Record<keyof Thumbnail, unknown>>;
+    const url = youtubeThumbnail(item.url, target.id);
+    return url ? [{ url: url.href, width: dimensions(item.width), height: dimensions(item.height) }] : [];
+  }) : [];
+  return { music, thumbnails, video: { id: target.id, title: String(data.title ?? target.id), channel: String(data.channel ?? data.uploader ?? ''),
     duration: data.duration, thumbnail, heights, audio: formats.some((item) => item.acodec && item.acodec !== 'none') }, formats };
 }
 

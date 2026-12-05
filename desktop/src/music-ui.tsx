@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MusicDraft, MusicOptions, MusicPreview, MusicTags, Reply, Settings } from './types';
+import { CoverEditor, coverPath, coverSource } from './cover-editor';
+import type { MusicCover, MusicDraft, MusicOptions, MusicPreview, MusicTags, Reply, Settings } from './types';
 
 const api = window.desktop;
 type Accept = <T>(reply: Reply<T>) => reply is { ok: true; value: T };
@@ -44,6 +45,9 @@ export function MusicEditor({ url, videoId, rowId, quality, initial, disabled, a
   const [searching, setSearching] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  const [editingCover, setEditingCover] = useState<MusicCover>();
+  const [loadingCover, setLoadingCover] = useState(false);
+  const editor = useRef(crypto.randomUUID());
   const sequence = useRef(0);
   const choiceRef = useRef(choice);
   const onUpdate = useRef(onChange);
@@ -67,6 +71,8 @@ export function MusicEditor({ url, videoId, rowId, quality, initial, disabled, a
         if (edition && response.value.edition !== edition) return;
         if (response.value.status === 'unavailable' && !edition) return;
         const draft = response.value.draft;
+        if (current.draft?.cover?.source === 'custom') draft.cover = current.draft.cover;
+        else if (!draft.cover && current.cover === 'youtube' && current.draft?.cover?.source === 'youtube') draft.cover = current.draft.cover;
         if (edition) {
           const editedArtist = current.draft?.tags.artist !== undefined && current.draft.tags.artist !== draft.tags.artist;
           // Switching editions replaces release fields and leaves recording edits alone.
@@ -88,6 +94,29 @@ export function MusicEditor({ url, videoId, rowId, quality, initial, disabled, a
     return () => { sequence.current++; };
   }, [videoId, rowId]);
 
+  const fallback = choice.cover === 'youtube';
+  const draft = choice.draft ?? result?.draft;
+  const cover = choice.cover === 'none' ? undefined : draft?.cover;
+  useEffect(() => {
+    if (!fallback || cover) { setLoadingCover(false); return; }
+    let active = true;
+    setLoadingCover(true);
+    void api.musicYoutubeCover({ url, id: rowId }).then(response => {
+      if (!active) return;
+      const current = choiceRef.current;
+      if (response.ok && response.value && current.cover === 'youtube' && !current.draft?.cover) {
+        change({ ...current, draft: { ...(current.draft ?? { tags: {} }), cover: response.value } });
+      }
+    }).finally(() => { if (active) setLoadingCover(false); });
+    return () => { active = false; };
+  }, [fallback, cover?.key, url, rowId]);
+  useEffect(() => {
+    const id = editor.current;
+    if (cover) void api.musicCoverPins({ editor: id, covers: [cover] });
+    return () => { void api.musicCoverPins({ editor: id, covers: [] }); };
+  }, [cover]);
+  useEffect(() => { setImageFailed(false); }, [cover?.key]);
+
   function edit(key: keyof MusicTags, value: string) {
     const base: MusicDraft = choice.draft ?? result?.draft ?? { tags: {} };
     const cover = (key === 'artist' || key === 'title' || key === 'album') && base.cover?.source === 'archive' ? undefined : base.cover;
@@ -108,12 +137,8 @@ export function MusicEditor({ url, videoId, rowId, quality, initial, disabled, a
     } finally { setUploading(false); }
   }
 
-  const draft = choice.draft ?? result?.draft;
   const tags = draft?.tags ?? {};
-  const cover = choice.cover === undefined ? draft?.cover : undefined;
-  const fallback = choice.cover === 'youtube';
-  const src = cover ? './music-cover/' + cover.key : fallback ? 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg' : undefined;
-  const source = cover?.source === 'archive' ? 'Cover Art Archive' : cover?.source === 'custom' ? '선택한 이미지' : fallback ? 'YouTube 썸네일' : undefined;
+  const src = cover && coverPath(cover.key);
   const input = (key: keyof MusicTags) => <label key={key}>{labels[key]}<input value={tags[key] ?? ''} maxLength={key === 'year' ? 4 : 256}
     inputMode={key === 'year' || key === 'track' ? 'numeric' : undefined} onChange={event => edit(key, event.target.value)} /></label>;
   return <section className="music-editor" aria-label="음악 정보">
@@ -145,19 +170,27 @@ export function MusicEditor({ url, videoId, rowId, quality, initial, disabled, a
         {input('albumArtist')}{input('track')}{input('genre')}{input('composer')}
       </div></details>
       <div className="row between music-cover-controls">
-        <span>{source ? '이미지 출처: ' + source : '앨범 커버 없음'}</span>
-        <div className="row"><button className="sub" onClick={() => void customCover()}>커버 변경</button>
-          {src && <button className="muted-button" onClick={() => { setImageFailed(false); change({ ...choice, cover: 'none' }); }}>커버 제외</button>}</div>
+        <span>{cover ? coverSource(cover) : loadingCover ? '썸네일 확인 중…' :
+          fallback ? '저장 시 사용 가능한 커버 확인' : '앨범 커버 없음'}</span>
+        <div className="row">
+          {cover && <button className="sub" onClick={() => setEditingCover(cover)}>커버 편집</button>}
+          <button className="sub" onClick={() => void customCover()}>커버 변경</button>
+          {(src || fallback) && <button className="muted-button" onClick={() => { setEditingCover(undefined); change({ ...choice, cover: 'none' }); }}>커버 제외</button>}</div>
       </div>
       {(!cover || cover.source === 'youtube') && <label className="update-toggle">
         <input type="checkbox" checked={fallback || cover?.source === 'youtube'} onChange={event => {
           setImageFailed(false);
           change({ ...choice, cover: event.target.checked ? 'youtube' : 'none' });
-        }} />YouTube 썸네일 사용</label>}
+        }} />YouTube 이미지 대체 사용</label>}
       {draft?.artistId && <label className="update-toggle"><input type="checkbox" checked={choice.portrait === true}
         onChange={event => change({ ...choice, portrait: event.target.checked })} />아티스트 사진 별도 저장</label>}
       {(result?.status === 'unavailable' || initial?.draft) && <button className="muted-button" onClick={() => void lookup()}>음악 정보 다시 검색</button>}
     </fieldset>
+    {editingCover && <CoverEditor cover={editingCover} onClose={() => setEditingCover(undefined)} onApply={cover => {
+      const current = choiceRef.current;
+      change({ ...current, cover: undefined, draft: { ...(current.draft ?? { tags: {} }), cover } });
+      setEditingCover(undefined);
+    }} />}
     <p className="hint">태그를 추가할 때 MP3 오디오를 다시 인코딩하지 않습니다.</p>
   </section>;
 }

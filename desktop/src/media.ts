@@ -9,7 +9,7 @@ export type Binaries = { yt: string; ytVersion?: string; ffmpeg: string; ffprobe
 type AnalysisLookup = (url: string, signal: AbortSignal, refresh?: boolean) =>
   Promise<{ analysis: Analyzed; cached: boolean }>;
 type RenderOptions = { analysis?: AnalysisLookup; outputFolder?: string; onVideo?: (video: Video) => void;
-  onMusic?: (analysis: Analyzed) => void; onOutput?: (quality: VideoQuality) => void };
+  onMusic?: (analysis: Analyzed) => void; onMusicVideo?: (file: string, duration: number) => void; onOutput?: (quality: VideoQuality) => void };
 const videoQualities = ['2160','1440','1080','720','480','360'];
 export const qualities = { mp3: ['128','192','256','320'], mp4: ['best','original', ...videoQualities] };
 
@@ -96,6 +96,7 @@ export async function render(input: JobInput, bin: Binaries, work: string, repor
   if (input.format === 'mp3' && !audio) throw new Failure('오디오 트랙이 없습니다.');
   if (input.format === 'mp4' && !video) throw new Failure('영상 트랙이 없습니다.');
   duration = Number(probe.format?.duration ?? duration);
+  if (video && input.source === 'youtube' && input.format === 'mp3' && duration > 0) options.onMusicVideo?.(file, duration);
   if (input.format === 'mp3' && Number.isFinite(duration) && duration > 0) {
     await mediaSpace(work, options.outputFolder, 0, Math.ceil(duration * Number(input.quality) * 125) + 65536);
   }

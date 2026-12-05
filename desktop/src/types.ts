@@ -11,7 +11,10 @@ export type UpdateState = {
 };
 export type MusicTags = Partial<Record<'title' | 'artist' | 'album' | 'albumArtist' | 'year' | 'track' | 'genre' | 'composer', string>>;
 export type MusicSource = { track?: string; artist?: string; album?: string };
-export type MusicCover = { key: string; source: 'archive' | 'youtube' | 'custom' };
+export type CoverImage = { key: string; width: number; height: number };
+export type CoverRect = { x: number; y: number; width: number; height: number };
+export type CoverMode = 'original' | 'auto' | 'square' | 'manual';
+export type MusicCover = { key: string; source: 'archive' | 'youtube' | 'custom' | 'frame'; original?: CoverImage; width?: number; height?: number; rect?: CoverRect; mode?: CoverMode };
 export type MusicDraft = { tags: MusicTags; cover?: MusicCover; artistId?: string };
 export type MusicOptions = { draft?: MusicDraft; cover?: 'none' | 'youtube'; portrait?: boolean };
 export type MusicEdition = { id: string; title: string; date?: string; country?: string; track?: string; format?: string; editionNote?: string };
@@ -46,6 +49,9 @@ export interface Desktop {
   musicPreference(value: { enabled: boolean; consent: boolean }): Promise<Reply<void>>;
   musicPreview(value: { url: string; edition?: string; id?: string }): Promise<Reply<MusicPreview>>;
   musicCover(): Promise<Reply<MusicCover | undefined>>;
+  musicYoutubeCover(value: { url: string; id?: string }): Promise<Reply<MusicCover | undefined>>;
+  musicCrop(value: { cover: MusicCover; mode: CoverMode; rect?: CoverRect }): Promise<Reply<MusicCover>>;
+  musicCoverPins(value: { editor: string; covers: MusicCover[] }): Promise<Reply<void>>;
   musicQueueEdit(value: { id: string; music: MusicOptions | null }): Promise<Reply<void>>;
   musicCacheClear(): Promise<Reply<void>>;
   start(input: JobInput): Promise<Reply<void>>;
