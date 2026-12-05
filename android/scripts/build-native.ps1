@@ -52,3 +52,10 @@ $packOptions = @(
 )
 & python (Join-Path $PSScriptRoot 'repack-ffmpeg.py') @packOptions
 if ($LASTEXITCODE) { throw 'FFmpeg Android runtime repack failed.' }
+
+$launcherOutput = Join-Path $nativeRoot 'launcher/arm64-v8a'
+$null = New-Item -ItemType Directory -Force $launcherOutput
+$launcher = Join-Path $launcherOutput 'libqueueexec.so'
+$sourceFile = Join-Path $projectRoot 'app/src/main/native/queue_exec.c'
+& (Join-Path $llvm 'bin/aarch64-linux-android29-clang.cmd') -O2 -Wall -Wextra -Werror $sourceFile -o $launcher
+if ($LASTEXITCODE) { throw 'Download process launcher build failed.' }

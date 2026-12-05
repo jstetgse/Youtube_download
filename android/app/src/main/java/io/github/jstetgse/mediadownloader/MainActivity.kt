@@ -2,12 +2,15 @@ package io.github.jstetgse.mediadownloader
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,9 +18,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -28,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -43,6 +49,12 @@ import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
     private val model: DownloadViewModel by viewModels()
+    private var afterNotificationPermission: (() -> Unit)? = null
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        val action = afterNotificationPermission
+        afterNotificationPermission = null
+        action?.invoke()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,9 +64,22 @@ class MainActivity : ComponentActivity() {
             val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFFABC7FF))
             else lightColorScheme(primary = Color(0xFF285AAA))
             MaterialTheme(colorScheme = colors) {
-                DownloadScreen(model, ::openFile)
+                DownloadScreen(model, ::openFile, ::withNotificationPermission)
             }
         }
+    }
+
+    private fun withNotificationPermission(action: () -> Unit) {
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        val preferences = getPreferences(MODE_PRIVATE)
+        if (afterNotificationPermission != null) return
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED &&
+            !preferences.getBoolean("notification_request_shown", false)
+        ) {
+            preferences.edit().putBoolean("notification_request_shown", true).apply()
+            afterNotificationPermission = action
+            notificationPermission.launch(permission)
+        } else action()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -77,62 +102,191 @@ class MainActivity : ComponentActivity() {
             })
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, "이 파일을 열 수 있는 앱을 찾지 못했습니다.", Toast.LENGTH_LONG).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, "파일에 접근할 수 없습니다.", Toast.LENGTH_LONG).show()
         }
     }
 }
 
 @Composable
-private fun DownloadScreen(model: DownloadViewModel, openFile: (SavedDownload) -> Unit) {
+private fun DownloadScreen(
+    model: DownloadViewModel,
+    openFile: (SavedDownload) -> Unit,
+    withNotificationPermission: (() -> Unit) -> Unit,
+) {
     val state by model.state.collectAsState()
+    val tasks by model.tasks.collectAsState()
+    val mode by model.queueStatus.collectAsState()
+    val progress by model.progress.collectAsState()
+    var confirmCancelAll by remember { mutableStateOf(false) }
+    val running = tasks.firstOrNull { it.state == TaskState.RUNNING }
+    val queued = tasks.any { it.state == TaskState.WAITING || it.state == TaskState.INTERRUPTED }
+
     Scaffold { insets ->
-        Column(
-            Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(20.dp),
+        LazyColumn(
+            Modifier.fillMaxSize().padding(insets).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 20.dp),
         ) {
-            Text("Media Downloader", style = MaterialTheme.typography.headlineMedium)
-            Text("다운로드 관리자", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = state.input,
-                onValueChange = model::setInput,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !state.busy,
-                label = { Text("YouTube 링크") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            )
-            Button(onClick = model::inspect, enabled = !state.busy && state.input.isNotBlank()) {
-                Text("영상 정보 확인")
+            item {
+                Text("Media Downloader", style = MaterialTheme.typography.headlineMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { model.setMode(false) }, enabled = !state.busy && state.batch) { Text("단일 링크") }
+                    OutlinedButton(onClick = { model.setMode(true) }, enabled = !state.busy && !state.batch) { Text("여러 링크") }
+                }
             }
-            state.info?.let { video ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(video.title, style = MaterialTheme.typography.titleLarge)
-                        if (video.channel.isNotBlank()) Text(video.channel)
-                        if (video.qualities.isNotEmpty()) {
-                            QualitySelector(video.qualities, state.quality, !state.busy, model::setQuality)
-                        }
+            if (state.batch) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = state.batchInput, onValueChange = model::setBatchInput, enabled = !state.busy,
+                            modifier = Modifier.fillMaxWidth(), label = { Text("한 줄에 링크 하나씩 입력") }, minLines = 3,
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutputFormat.entries.forEach { format ->
+                                OutlinedButton(
+                                    onClick = { model.setBatchFormat(format) },
+                                    enabled = !state.busy && state.batchFormat != format,
+                                ) { Text(format.name) }
+                            }
+                            Button(onClick = model::registerBatch, enabled = !state.busy && state.batchInput.isNotBlank()) {
+                                Text("일괄 등록")
+                            }
+                        }
+                    }
+                }
+            } else {
+                item { SingleLink(state, model, withNotificationPermission) }
+            }
+            state.message?.let { item { Text(it) } }
+            state.error?.let { item { SelectionContainer { Text(it, color = MaterialTheme.colorScheme.error) } } }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("다운로드 대기열", style = MaterialTheme.typography.titleLarge)
+                    if (mode?.mode == QueueMode.PAUSE_AFTER_CURRENT.name) {
+                        Text("일시정지 예약 · 현재 작업이 끝나면 정지합니다.")
+                    } else if (mode?.mode == QueueMode.PAUSED.name && queued) Text("일시정지")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (mode?.mode == QueueMode.ACTIVE.name) {
+                            OutlinedButton(onClick = { model.command(QueueCommand.PAUSE) }) { Text("대기열 일시정지") }
+                        } else {
                             Button(
-                                onClick = { model.download(OutputFormat.MP4) },
-                                enabled = !state.busy && state.quality != null,
-                            ) { Text("MP4 저장") }
-                            OutlinedButton(
-                                onClick = { model.download(OutputFormat.MP3) },
-                                enabled = !state.busy && video.hasAudio,
-                            ) { Text("MP3 저장") }
+                                onClick = { withNotificationPermission { model.command(QueueCommand.RESUME) } },
+                                enabled = queued || mode?.mode == QueueMode.PAUSE_AFTER_CURRENT.name,
+                            ) { Text("대기열 재개") }
+                        }
+                        OutlinedButton(onClick = { confirmCancelAll = true }, enabled = queued || running != null) {
+                            Text("전체 취소")
+                        }
+                    }
+                    if (running != null) {
+                        OutlinedButton(onClick = { model.command(QueueCommand.CANCEL_CURRENT, running.id) }) {
+                            Text("현재 작업 취소")
+                        }
+                    }
+                    if (tasks.isEmpty()) Text("등록된 작업이 없습니다.")
+                }
+            }
+            items(tasks, key = { it.id }) { task ->
+                QueueRow(task, progress?.takeIf { it.id == task.id }, mode?.mode, model, openFile)
+            }
+        }
+    }
+    if (confirmCancelAll) AlertDialog(
+        onDismissRequest = { confirmCancelAll = false },
+        title = { Text("현재 작업과 대기 작업을 취소할까요?") },
+        text = { Text("완료된 파일은 보존됩니다.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmCancelAll = false
+                model.command(QueueCommand.CANCEL_ALL)
+            }) { Text("전체 취소") }
+        },
+        dismissButton = { TextButton(onClick = { confirmCancelAll = false }) { Text("닫기") } },
+    )
+}
+
+@Composable
+private fun SingleLink(
+    state: DownloadScreenState,
+    model: DownloadViewModel,
+    withNotificationPermission: (() -> Unit) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = state.input, onValueChange = model::setInput, modifier = Modifier.fillMaxWidth(),
+            enabled = !state.busy, label = { Text("YouTube 링크") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        )
+        Button(onClick = model::inspect, enabled = !state.busy && state.input.isNotBlank()) { Text("영상 정보 확인") }
+        if (state.inspecting) {
+            Text("영상 정보 확인 중")
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            OutlinedButton(onClick = model::cancelInspection) { Text("조회 취소") }
+        }
+        state.info?.let { video ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(video.title, style = MaterialTheme.typography.titleLarge)
+                    if (video.channel.isNotBlank()) Text(video.channel)
+                    if (video.qualities.isNotEmpty()) {
+                        QualitySelector(video.qualities, state.quality, !state.busy, model::setQuality)
+                    }
+                    OutputFormat.entries.forEach { format ->
+                        val enabled = !state.busy && if (format == OutputFormat.MP4) state.quality != null else video.hasAudio
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                withNotificationPermission { model.download(format, start = true) }
+                            }, enabled = enabled) { Text(format.name + " 저장") }
+                            OutlinedButton(onClick = { model.download(format, start = false) }, enabled = enabled) {
+                                Text(format.name + " 대기열에 추가")
+                            }
                         }
                     }
                 }
             }
-            state.status?.let { Text(it) }
-            if (state.busy) {
-                val progress = state.progress
-                if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun QueueRow(task: DownloadTask, progress: RunningDownload?, mode: String?, model: DownloadViewModel, openFile: (SavedDownload) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(task.title ?: task.videoId, style = MaterialTheme.typography.titleMedium)
+            val status = when (task.state) {
+                TaskState.WAITING -> if (mode == QueueMode.ACTIVE.name) "대기 중" else "일시정지"
+                TaskState.RUNNING -> progress?.status ?: "처리 중"
+                TaskState.DONE -> "저장 완료"
+                TaskState.CANCELLED -> "취소됨"
+                TaskState.INTERRUPTED -> "중단됨"
+                else -> "실패"
             }
-            if (state.canCancel) OutlinedButton(onClick = model::cancel) { Text("취소") }
-            state.saved?.let { file -> OutlinedButton(onClick = { openFile(file) }) { Text("파일 열기") } }
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            val quality = task.quality?.let { " " + it + "p" }.orEmpty()
+            val percent = progress?.fraction?.let { " · " + (it * 100).toInt() + "%" }.orEmpty()
+            val remaining = progress?.eta?.let { " · " + remainingTime(it) }.orEmpty()
+            Text(task.format + quality + " · " + status + percent + remaining)
+            if (task.state == TaskState.RUNNING) {
+                val fraction = progress?.fraction
+                if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            }
+            task.error?.let { SelectionContainer { Text(it) } }
+            Row {
+                task.savedUri()?.let { uri ->
+                    TextButton(onClick = { openFile(SavedDownload(uri, OutputFormat.valueOf(task.format))) }) { Text("파일 열기") }
+                }
+                if (task.state == TaskState.WAITING) {
+                    TextButton(onClick = { model.edit(task.id, QueueEdit.UP) }) { Text("위로") }
+                    TextButton(onClick = { model.edit(task.id, QueueEdit.DOWN) }) { Text("아래로") }
+                }
+                if (task.state in listOf(TaskState.FAILED, TaskState.CANCELLED, TaskState.INTERRUPTED)) {
+                    TextButton(onClick = { model.edit(task.id, QueueEdit.RETRY) }) { Text("재시도") }
+                }
+                if (task.state != TaskState.RUNNING && task.state != TaskState.DONE) {
+                    TextButton(onClick = { model.edit(task.id, QueueEdit.REMOVE) }) { Text("목록에서 제거") }
+                }
+            }
         }
     }
 }
@@ -140,7 +294,7 @@ private fun DownloadScreen(model: DownloadViewModel, openFile: (SavedDownload) -
 @Composable
 private fun QualitySelector(qualities: List<Int>, quality: Int?, enabled: Boolean, onSelect: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { expanded = true }, enabled = enabled) { Text("화질 $quality p") }
+    OutlinedButton(onClick = { expanded = true }, enabled = enabled) { Text("화질 " + quality + "p") }
     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
         qualities.forEach { height ->
             DropdownMenuItem(text = { Text(height.toString() + "p") }, onClick = {

@@ -6,6 +6,7 @@ import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
 
 android {
@@ -16,9 +17,10 @@ android {
         applicationId = "io.github.jstetgse.mediadownloader"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0-alpha01"
+        versionCode = 2
+        versionName = "1.0.0-alpha02"
         ndk.abiFilters += "arm64-v8a"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -29,6 +31,9 @@ android {
 
     buildFeatures.compose = true
     packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.excludes += setOf("**/armeabi-v7a/**", "**/x86/**", "**/x86_64/**")
+    packaging.jniLibs.keepDebugSymbols += "**/*.zip.so"
+    sourceSets.getByName("main").jniLibs.srcDir(rootProject.file(".toolchain/native/launcher"))
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -75,7 +80,15 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.compose.material3:material3:1.4.0")
+    implementation("androidx.room:room-runtime:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation(files(rootProject.layout.projectDirectory.file(".toolchain/native/ffmpeg-arm64.aar")))
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+}
+
+ksp {
+    arg("room.schemaLocation", layout.projectDirectory.dir("schemas").asFile.absolutePath)
 }

@@ -1,6 +1,6 @@
 # Media Downloader for Android
 
-Windows v1.2.1 커밋 `15634a7`을 기준으로 만든 Android 10 이상 ARM64 검증 앱입니다. 스마트폰에서 YouTube 정보 조회, MP4 저장, MP3 변환 및 공유 링크 입력을 검증합니다.
+Windows v1.2.1 커밋 `15634a7`을 기준으로 만든 Android 10 이상 ARM64 검증 앱입니다. YouTube·YouTube Music 조회, MP4·MP3 저장, 공유 링크 입력과 Room 기반 영구 대기열을 제공합니다.
 
 ## Windows 빌드
 
@@ -20,6 +20,9 @@ Windows v1.2.1 커밋 `15634a7`을 기준으로 만든 Android 10 이상 ARM64 �
 
 다운로드가 허용된 링크를 붙여넣거나 YouTube 공유 메뉴에서 앱을 선택합니다. 정보 조회 뒤 MP4와 MP3를 각각 저장하고 `Download/Media Downloader`에서 확인합니다. 16KB 런타임 확인은 `adb shell getconf PAGE_SIZE`가 `16384`인 환경에서 다운로드와 변환을 다시 실행합니다.
 
+여러 링크 탭에서는 한 줄에 하나씩 입력해 대기열에 추가할 수 있습니다. 일시정지를 예약하면 현재 파일의 변환과 저장까지 마친 뒤 정지합니다. 앱 종료나 재부팅으로 작업이 중단되면 앱을 열고 **대기열 재개**를 누릅니다. 다운로드 도구가 이어받을 수 있는 작업별 임시 파일은 재사용합니다.
+
 - [Windows 기능 대응표](docs/windows-parity.md)
 - [내장 도구와 배포 조건](docs/native-components.md)
 - [첫 APK 빌드 및 기기 검증 결과](docs/verification.md)
+- [2단계 대기열 빌드와 검증 결과](docs/stage2-verification.md)
