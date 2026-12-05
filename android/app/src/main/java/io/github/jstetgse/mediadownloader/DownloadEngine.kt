@@ -101,6 +101,21 @@ internal class DownloadEngine(private val context: Context) {
     }
 
     private suspend fun execute(url: String, options: List<String>, onLine: ((String) -> Unit)? = null): String =
+        executeNative(listOf(
+            File(bin, "libpython.so").absolutePath, File(base, "yt-dlp/yt-dlp").absolutePath,
+            "--ignore-config", "--no-cache-dir", "--no-playlist", "--socket-timeout", "15",
+            "--retries", "1", "--extractor-retries", "1",
+            "--js-runtimes", "quickjs:" + File(bin, "libqjs.so").absolutePath,
+            "--ffmpeg-location", File(bin, "libffmpeg.so").absolutePath,
+        ) + options + listOf("--", url), onLine)
+
+    suspend fun probe(options: List<String>, onLine: ((String) -> Unit)? = null): String =
+        executeNative(listOf(File(bin, "libffprobe.so").absolutePath) + options, onLine)
+
+    suspend fun ffmpeg(options: List<String>, onLine: ((String) -> Unit)? = null): String =
+        executeNative(listOf(File(bin, "libffmpeg.so").absolutePath, "-nostdin") + options, onLine)
+
+    private suspend fun executeNative(args: List<String>, onLine: ((String) -> Unit)?): String =
         lock.withLock {
             runInterruptible(Dispatchers.IO) {
                 youtube.init(context)
@@ -108,14 +123,7 @@ internal class DownloadEngine(private val context: Context) {
                 markerDirectory.mkdirs()
                 val marker = File.createTempFile("process-", ".pid", markerDirectory)
                 try {
-                    val command = listOf(
-                        launcher, marker.absolutePath, File(bin, "libpython.so").absolutePath,
-                        File(base, "yt-dlp/yt-dlp").absolutePath,
-                        "--ignore-config", "--no-cache-dir", "--no-playlist", "--socket-timeout", "15",
-                        "--retries", "1", "--extractor-retries", "1",
-                        "--js-runtimes", "quickjs:" + File(bin, "libqjs.so").absolutePath,
-                        "--ffmpeg-location", File(bin, "libffmpeg.so").absolutePath,
-                    ) + options + listOf("--", url)
+                    val command = listOf(launcher, marker.absolutePath) + args
                     val builder = ProcessBuilder(command)
                     builder.environment().apply {
                         put("PYTHONHOME", python.absolutePath)
@@ -137,19 +145,22 @@ internal class DownloadEngine(private val context: Context) {
         val output = StringBuilder()
         val errors = StringBuilder()
         val pipeError = AtomicReference<Exception?>()
-        val stdout = thread(isDaemon = true, name = "yt-dlp-output") {
+        val stdout = thread(isDaemon = true, name = "media-output") {
             try {
                 process.inputStream.bufferedReader().useLines { lines ->
                     lines.forEach { line ->
                         if (onLine != null) onLine(line)
-                        else if (output.length < 16 * 1024 * 1024) output.appendLine(line)
+                        else {
+                            check(output.length + line.length < 16 * 1024 * 1024) { "분석 결과가 너무 큽니다." }
+                            output.appendLine(line)
+                        }
                     }
                 }
             } catch (exception: Exception) {
                 pipeError.compareAndSet(null, exception)
             }
         }
-        val stderr = thread(isDaemon = true, name = "yt-dlp-errors") {
+        val stderr = thread(isDaemon = true, name = "media-errors") {
             try {
                 process.errorStream.bufferedReader().useLines { lines ->
                     lines.forEach { line ->
@@ -165,7 +176,7 @@ internal class DownloadEngine(private val context: Context) {
             val status = process.waitFor()
             stdout.join()
             stderr.join()
-            check(status == 0) { errors.toString().trim().ifBlank { "다운로드 도구가 종료되었습니다. ($status)" } }
+            check(status == 0) { errors.toString().trim().ifBlank { "미디어 도구가 종료되었습니다. ($status)" } }
             pipeError.get()?.let { throw it }
             return output.toString()
         } finally {

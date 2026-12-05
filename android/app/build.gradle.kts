@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.jstetgse.mediadownloader"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.0-alpha02"
+        versionCode = 3
+        versionName = "1.0.0-alpha03"
         ndk.abiFilters += "arm64-v8a"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -81,6 +81,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.compose.material3:material3:1.4.0")
     implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.media3:media3-transformer:1.11.1")
+    implementation("androidx.media3:media3-effect:1.11.1")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation(files(rootProject.layout.projectDirectory.file(".toolchain/native/ffmpeg-arm64.aar")))
