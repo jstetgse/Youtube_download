@@ -1,0 +1,10 @@
+/.toolchain/
+/artifacts/
+/.gradle/
+/.kotlin/
+/local.properties
+**/build/
+**/__pycache__/
+*.jks
+*.keystore
+signing.properties
