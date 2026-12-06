@@ -3,7 +3,7 @@ package io.github.jstetgse.mediadownloader
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,16 +20,19 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.launch
 
 private val mainTabs = listOf(AppTab.DOWNLOAD, AppTab.CONVERT, AppTab.HISTORY)
-private enum class Destination { HOME, QUEUE, MUSIC, SETTINGS, UPDATE }
+private enum class Destination { HOME, QUEUE, MUSIC, SETTINGS, UPDATE, ABOUT }
 
 @Composable
 internal fun ClassicScreen(
     model: DownloadViewModel, openFile: (SavedDownload) -> Unit, shareFile: (SavedDownload) -> Unit,
     allowNotice: (() -> Unit) -> Unit, pickLocal: () -> Unit, pickImage: () -> Unit, saveArtist: () -> Unit,
-    pickFolder: () -> Unit, pickTaskFolder: (String) -> Unit, installPermission: () -> Unit,
+    pickFolder: () -> Unit, pickTaskFolder: (String) -> Unit,
+    restoreFolder: (String, android.net.Uri) -> Unit, installPermission: () -> Unit,
 ) {
     val state by model.state.collectAsState()
     val tasks by model.tasks.collectAsState()
@@ -40,8 +43,15 @@ internal fun ClassicScreen(
     var destination by rememberSaveable { mutableStateOf(Destination.HOME) }
     var pageRequest by rememberSaveable { mutableIntStateOf(0) }
     var handledShare by rememberSaveable { mutableIntStateOf(0) }
-    val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val drawer = remember(scope) { ClassicDrawerState(scope) }
+    var darkEditor by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    val lightNavigation = MaterialTheme.colors.isLight && !darkEditor
+    SideEffect {
+        val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = lightNavigation
+    }
     val notices = remember { SnackbarHostState() }
     val focus = LocalFocusManager.current
     val pager = rememberPagerState { mainTabs.size }
@@ -56,7 +66,7 @@ internal fun ClassicScreen(
         scope.launch { pager.scrollToPage(0) }
     }
     fun navigate(target: Destination) {
-        scope.launch { drawer.close() }
+        drawer.close()
         focus.clearFocus()
         if (target == Destination.MUSIC) {
             model.openMusicReviews()
@@ -66,8 +76,7 @@ internal fun ClassicScreen(
             destination = target
         }
     }
-    BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
-    BackHandler(destination == Destination.HOME && drawer.isClosed && pager.currentPage != 0) { downloadHome() }
+    BackHandler(destination == Destination.HOME && !drawer.isOpen && pager.currentPage != 0) { downloadHome() }
     LaunchedEffect(state.shareSequence) {
         if (state.shareSequence > 0 && state.shareSequence != handledShare) {
             handledShare = state.shareSequence
@@ -79,6 +88,7 @@ internal fun ClassicScreen(
     LaunchedEffect(pager.settledPage) { model.tab(mainTabs[pager.settledPage]) }
     LaunchedEffect(state.musicOpen) { if (state.musicOpen) destination = Destination.MUSIC }
     LaunchedEffect(state.message) { state.message?.let { notices.showSnackbar(it) } }
+    LaunchedEffect(state.error) { state.error?.let { notices.showSnackbar(it, duration = SnackbarDuration.Long) } }
     LaunchedEffect(Unit) {
         var previous: List<DownloadTask>? = null
         model.tasks.collect { current ->
@@ -93,56 +103,61 @@ internal fun ClassicScreen(
         }
     }
 
-    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colors.onBackground) {
-        ModalDrawer(
-            drawerState = drawer,
-            gesturesEnabled = drawer.isOpen,
-            modifier = Modifier.fillMaxSize(),
-            drawerContent = {
-                Column(
-                    Modifier.background(ClassicBar).fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    BrandIcon()
-                    Text("Media Downloader", color = Color.White, style = MaterialTheme.typography.h6)
-                }
-                ClassicPreference("대기열", icon = R.drawable.classic_queue) { navigate(Destination.QUEUE) }
-                ClassicPreference("음악 검토", icon = R.drawable.classic_music, enabled = !state.busy) { navigate(Destination.MUSIC) }
-                ClassicPreference("설정", icon = R.drawable.classic_filter) { navigate(Destination.SETTINGS) }
-                ClassicPreference("업데이트", icon = R.drawable.classic_refresh) { navigate(Destination.UPDATE) }
-            },
-        ) {
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colors.onBackground,
+        LocalClassicEditorChrome provides { darkEditor = it }) {
+        ClassicDrawer(drawer, allowOpen = destination == Destination.HOME, menu = {
+            Box(Modifier.fillMaxWidth().background(ClassicStatus).windowInsetsTopHeight(WindowInsets.statusBars))
+            Column(Modifier.background(ClassicBar).fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BrandIcon()
+                Text("Media Downloader", color = Color.White, style = MaterialTheme.typography.h6)
+            }
+            DrawerEntry("대기열", R.drawable.classic_queue) { navigate(Destination.QUEUE) }
+            DrawerEntry("음악 검토", R.drawable.classic_music, enabled = !state.busy) { navigate(Destination.MUSIC) }
+            Divider(color = classicDivider(), modifier = Modifier.padding(vertical = 8.dp))
+            DrawerEntry("설정", R.drawable.classic_settings) { navigate(Destination.SETTINGS) }
+            DrawerEntry("업데이트", R.drawable.classic_refresh) { navigate(Destination.UPDATE) }
+            DrawerEntry("앱 정보", R.drawable.classic_info) { navigate(Destination.ABOUT) }
+        }) {
             Column(Modifier.fillMaxSize().background(MaterialTheme.colors.background)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).imePadding()) {
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding()) {
                 Box(Modifier.fillMaxWidth().background(ClassicStatus).windowInsetsTopHeight(WindowInsets.statusBars))
                 Box(Modifier.weight(1f)) {
                     AnimatedContent(destination, transitionSpec = {
-                        (fadeIn() + slideInHorizontally { it / 14 }) togetherWith fadeOut()
+                        val back = targetState == Destination.HOME
+                        val duration = if (back) 200 else 300
+                        (fadeIn(classicTween(duration)) + slideInHorizontally(classicTween(duration)) { if (back) -it / 20 else it / 20 }) togetherWith
+                            fadeOut(classicTween(duration))
                     }, label = "화면 전환") { route ->
                         when (route) {
                             Destination.HOME -> Column(Modifier.fillMaxSize()) {
                                 var search by rememberSaveable { mutableStateOf(false) }
                                 var filter by rememberSaveable { mutableStateOf(false) }
-                                ClassicToolbar("Media Downloader", R.drawable.classic_menu, "메뉴", { scope.launch { drawer.open() } }) {
+                                ClassicToolbar("Media Downloader", icon = null, back = drawer::open) {
                                     if (pager.currentPage == 2) {
                                         ClassicIconButton(R.drawable.classic_search, "기록 검색", { search = !search })
                                         ClassicIconButton(R.drawable.classic_filter, "기록 필터", { filter = !filter })
                                     } else ClassicIconButton(R.drawable.classic_queue, "대기열", { navigate(Destination.QUEUE) })
                                 }
-                                TabRow(pager.currentPage, backgroundColor = ClassicBar, contentColor = Color.White) {
+                                TabRow(pager.currentPage, backgroundColor = ClassicBar, contentColor = Color.White,
+                                    indicator = { tabs ->
+                                        val index = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, tabs.lastIndex.toFloat())
+                                        val width = tabs.first().width
+                                        TabRowDefaults.Indicator(Modifier.wrapContentSize(Alignment.BottomStart)
+                                            .offset(x = width * index).width(width), color = Color.White)
+                                    }) {
                                     mainTabs.forEachIndexed { index, tab ->
                                         Tab(selected = pager.currentPage == index,
-                                            onClick = { focus.clearFocus(); scope.launch { pager.animateScrollToPage(index) } },
+                                            onClick = { focus.clearFocus(); scope.launch { pager.animateScrollToPage(index, animationSpec = classicTween(250)) } },
                                             text = { Text(tab.label, maxLines = 1) })
                                     }
                                 }
-                                HorizontalPager(state = pager, modifier = Modifier.weight(1f), userScrollEnabled = drawer.isClosed) { page ->
+                                HorizontalPager(state = pager, modifier = Modifier.weight(1f), userScrollEnabled = !drawer.isOpen,
+                                    flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = classicTween(250))) { page ->
                                     when (page) {
                                         0 -> key(pageRequest) {
                                             DownloadHome(state, model, active, tasks, progress, reviews.size, allowNotice,
-                                                { navigate(Destination.QUEUE) }, { scope.launch { pager.animateScrollToPage(2) } }, openFile)
+                                                { navigate(Destination.QUEUE) }, { scope.launch { pager.animateScrollToPage(2, animationSpec = classicTween(250)) } }, openFile)
                                         }
                                         1 -> BoxWithConstraints(Modifier.fillMaxSize()) {
                                             if (maxWidth >= 700.dp) {
@@ -165,18 +180,20 @@ internal fun ClassicScreen(
                                                 state.error?.let { error -> item { Text(error, color = MaterialTheme.colors.error) } }
                                             }
                                         }
-                                        else -> HistoryPanel(tasks, model, openFile, shareFile, search, filter)
+                                        else -> HistoryPanel(tasks, model, openFile, shareFile, search, filter, restoreFolder)
                                     }
                                 }
                             }
                             Destination.QUEUE -> QueueScreen(active, progress, status?.mode, model, allowNotice, pickTaskFolder, ::home, ::downloadHome)
                             Destination.MUSIC -> MusicExperience(state, reviews, model, pickImage, saveArtist, allowNotice, ::home)
-                            Destination.SETTINGS, Destination.UPDATE ->
-                                SettingsPanel(model, pickFolder, installPermission, route == Destination.UPDATE, ::home)
+                            Destination.SETTINGS, Destination.UPDATE, Destination.ABOUT ->
+                                SettingsPanel(model, pickFolder, installPermission, route == Destination.UPDATE, ::home, route == Destination.ABOUT)
                         }
                     }
-                    SnackbarHost(notices, Modifier.align(Alignment.BottomCenter))
+                    ClassicSnackbar(notices, Modifier.align(Alignment.BottomCenter))
                 }
+                Box(Modifier.fillMaxWidth().background(if (darkEditor) Color.Black else MaterialTheme.colors.background)
+                    .windowInsetsBottomHeight(WindowInsets.navigationBars))
             }
         }
     }
@@ -184,10 +201,10 @@ internal fun ClassicScreen(
 
 @Composable
 internal fun ClassicToolbar(
-    title: String, icon: Int = R.drawable.classic_back, label: String = "뒤로", back: () -> Unit,
+    title: String, icon: Int? = R.drawable.classic_back, label: String = "뒤로", back: () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    TopAppBar(title = { Text(title, maxLines = 1) }, navigationIcon = { ClassicIconButton(icon, label, back) },
+    TopAppBar(title = { Text(title, maxLines = 1) }, navigationIcon = { if (icon != null) ClassicIconButton(icon, label, back) else Spacer(Modifier.width(56.dp)) },
         actions = actions, backgroundColor = ClassicBar, contentColor = Color.White, elevation = 4.dp)
 }
 
@@ -265,15 +282,17 @@ private fun DownloadHome(
                 }
                 if (format == OutputFormat.MP4 && video.qualities.isNotEmpty())
                     ClassicChoice("영상 화질", state.quality?.let { "${it}p" } ?: "최고 화질", video.qualities, { "${it}p" },
-                        !state.busy, model::setQuality)
+                        !state.busy, select = model::setQuality)
                 val ready = !state.busy && if (format == OutputFormat.MP4) state.quality != null else video.hasAudio
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { allowNotice { model.download(format, true) } }, enabled = ready) { Text("다운로드") }
                     TextButton(onClick = { model.download(format, false) }, enabled = ready) { Text("대기열에 추가") }
                 }
             }
-            if ((state.batch && state.batchFormat == OutputFormat.MP3) || (!state.batch && video != null && format == OutputFormat.MP3)
-                || reviewCount > 0) Column(Modifier.padding(horizontal = 16.dp)) { MusicToggle(state, model, reviewCount) }
+            val mp3Selected = if (state.batch) state.batchFormat == OutputFormat.MP3 else video != null && format == OutputFormat.MP3
+            if (mp3Selected || reviewCount > 0) Column(Modifier.padding(horizontal = 16.dp)) {
+                MusicToggle(state, model, reviewCount, mp3Selected)
+            }
         }
         val overview: @Composable () -> Unit = {
             ClassicSection("다운로드 대기열")
@@ -284,9 +303,9 @@ private fun DownloadHome(
             } else {
                 val task = active.first()
                 val detail = progress?.takeIf { it.id == task.id }
-                Row(Modifier.fillMaxWidth().clickable(onClick = openQueue).padding(16.dp),
+                Row(Modifier.fillMaxWidth().classicClick(action = openQueue).padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ClassicThumbnail(Modifier.size(76.dp, 46.dp), remote = if (task.isLocal) null else youtubePreview(task.videoId))
+                    ClassicThumbnail(mediaSize(task.format == "MP3"), remote = if (task.isLocal) null else youtubePreview(task.videoId), audio = task.format == "MP3")
                     Column(Modifier.weight(1f)) {
                         ClassicTextLine(task.title ?: task.videoId, listOfNotNull(task.format, task.quality?.let { "${it}p" }).joinToString(" · "))
                         detail?.let {
@@ -308,10 +327,10 @@ private fun DownloadHome(
                 recent.forEach { task ->
                     val location by produceState("저장 위치 확인 중", task) { value = model.historyLocation(task) }
                     val file = task.savedUri()?.takeIf { location !in UnavailableMedia }
-                    Row(Modifier.fillMaxWidth().clickable {
+                    Row(Modifier.fillMaxWidth().classicClick {
                         if (file != null) openFile(SavedDownload(file, OutputFormat.valueOf(task.format))) else history()
                     }.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ClassicThumbnail(Modifier.size(76.dp, 46.dp), file, if (task.isLocal) null else youtubePreview(task.videoId),
+                        ClassicThumbnail(mediaSize(task.format == "MP3"), file, if (task.isLocal) null else youtubePreview(task.videoId),
                             audio = task.format == "MP3")
                         Column(Modifier.weight(1f)) { ClassicTextLine(task.title ?: task.videoId, task.format) }
                         ClassicIcon(if (file == null) R.drawable.classic_next else R.drawable.classic_play)
@@ -346,15 +365,17 @@ private fun QueueScreen(
                     if (mode == QueueMode.ACTIVE.name) model.command(QueueCommand.PAUSE)
                     else allowNotice { model.command(QueueCommand.RESUME) }
                 }) { Text(if (mode == QueueMode.ACTIVE.name) "일시정지 예약" else "재개", color = Color.White) }
-            Box {
+            ClassicPopup(menu, { menu = false }, anchor = {
                 ClassicIconButton(R.drawable.classic_more, "대기열 메뉴", { menu = true })
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("전체 취소") }, onClick = { menu = false; confirm = true })
-                }
+            }) {
+                DropdownMenuItem(text = { Text("전체 취소") }, onClick = { menu = false; confirm = true })
             }
         }
     }, floatingActionButton = {
-        FloatingActionButton(onClick = newLink) { ClassicIcon(R.drawable.classic_plus, "새 링크 입력") }
+        val fab = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
+        AnimatedVisibility(fab, enter = fadeIn(classicTween(200)) + scaleIn(classicTween(200), initialScale = .88f)) {
+            FloatingActionButton(onClick = newLink) { ClassicIcon(R.drawable.classic_plus, "새 링크 입력") }
+        }
     }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 76.dp)) {
             if (mode == QueueMode.PAUSE_AFTER_CURRENT.name) item { ClassicSection("일시정지 예약 · 현재 작업이 끝나면 정지합니다") }
@@ -368,7 +389,7 @@ private fun QueueScreen(
             items(rest, key = { it.id }) { ClassicTaskRow(it, progress, mode, model, folder) }
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("현재 작업과 대기 작업을 취소할까요?") },
+    if (confirm) ClassicDialog(onDismissRequest = { confirm = false }, title = { Text("현재 작업과 대기 작업을 취소할까요?") },
         text = { Text("완료된 파일은 보존됩니다.") }, confirmButton = {
             TextButton(onClick = { confirm = false; model.command(QueueCommand.CANCEL_ALL) },
                 enabled = waiting || running != null) { Text("전체 취소") }
@@ -390,7 +411,7 @@ internal fun ClassicTaskRow(task: DownloadTask, allProgress: RunningDownload?, m
     }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        ClassicThumbnail(Modifier.size(78.dp, 51.dp), remote = if (task.isLocal) null else youtubePreview(task.videoId),
+        ClassicThumbnail(mediaSize(task.format == "MP3"), remote = if (task.isLocal) null else youtubePreview(task.videoId),
             audio = task.format == "MP3")
         Column(Modifier.weight(1f)) {
             ClassicTextLine(task.title ?: task.videoId,
@@ -403,9 +424,9 @@ internal fun ClassicTaskRow(task: DownloadTask, allProgress: RunningDownload?, m
             }
             task.encoderLabel?.let { Text(it, style = MaterialTheme.typography.caption) }
         }
-        Box {
+        ClassicPopup(menu, { menu = false }, anchor = {
             ClassicIconButton(R.drawable.classic_more, "작업 메뉴", { menu = true })
-            DropdownMenu(menu, { menu = false }) {
+        }) {
                 DropdownMenuItem(text = { Text("작업 상세") }, onClick = { menu = false; details = true })
                 if (task.state == TaskState.RUNNING) DropdownMenuItem(text = { Text("현재 작업 취소") }, onClick = {
                     menu = false; model.command(QueueCommand.CANCEL_CURRENT, task.id)
@@ -421,12 +442,11 @@ internal fun ClassicTaskRow(task: DownloadTask, allProgress: RunningDownload?, m
                 for ((title, command) in commands) DropdownMenuItem(text = { Text(title) }, onClick = {
                     menu = false; model.edit(task.id, command)
                 })
-            }
         }
     }
     if (task.state == TaskState.TAG_REVIEW) Column(Modifier.padding(horizontal = 16.dp)) { PendingMusicActions(task, model) }
     Divider()
-    if (details) AlertDialog(onDismissRequest = { details = false }, title = { Text(task.title ?: task.videoId) },
+    if (details) ClassicDialog(onDismissRequest = { details = false }, title = { Text(task.title ?: task.videoId) },
         text = {
             Column {
                 Text(task.folderLabel ?: "다운로드 / Media Downloader")

@@ -54,6 +54,8 @@ internal class DownloadViewModel(private val application: Application) : Android
     val settings = queue.settings.state
     private val storageUsage = MutableStateFlow(StorageUsage(0, 0, 0, 0))
     val usage = storageUsage.asStateFlow()
+    private val accessChanges = MutableStateFlow(0)
+    val historyAccessChanges = accessChanges.asStateFlow()
     private val updates = UpdateManager(application)
     private val updateState = MutableStateFlow(UpdateScreenState(engineVersion = queue.engine.activeVersion(),
         message = queue.engine.lastEngineResult()))
@@ -394,6 +396,15 @@ internal class DownloadViewModel(private val application: Application) : Android
     }
 
     suspend fun historyLocation(task: DownloadTask): String = queue.fileState(task)
+
+    fun restoreHistoryAccess(id: String, uri: Uri) = runOperation {
+        val result = queue.restoreHistoryAccess(id, uri)
+        accessChanges.update { it + 1 }
+        mutableState.update { it.copy(message = when (result) {
+            "파일을 찾을 수 없음", "저장소 접근 권한 없음", "저장 위치 확인 불가" -> result
+            else -> "기록의 파일 접근 권한을 복원했습니다."
+        }) }
+    }
     fun hideHistory(id: String) = runOperation { queue.hideHistory(id) }
     fun deleteHistoryFile(id: String) = runOperation { queue.deleteHistoryFile(id) }
 

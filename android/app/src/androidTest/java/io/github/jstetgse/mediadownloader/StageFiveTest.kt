@@ -26,6 +26,27 @@ import java.util.UUID
 class StageFiveTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun historyRecoveryDistinguishesRevokedGrantAndRejectsAnotherFolder(): Unit = runBlocking {
+        val database = Room.inMemoryDatabaseBuilder(context, QueueDatabase::class.java).build()
+        try {
+            val queue = DownloadQueue(context, database)
+            val folder = "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FMD-alpha07-history-test"
+            val task = DownloadTask(UUID.randomUUID().toString(), 1, "test-media", "", "MP3", null, "확인용",
+                state = TaskState.DONE,
+                receiptUri = folder + "/document/primary%3ADocuments%2FMD-alpha07-history-test%2Ftest.mp3", folderUri = folder)
+            database.queue().insert(task)
+            val preferences = queue.settings.value
+            assertEquals("저장소 접근 권한 없음", queue.fileState(task))
+            assertEquals("파일을 찾을 수 없음", queue.fileState(task.copy(receiptUri = null)))
+            val wrongFolder = android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AMusic")
+            assertTrue(runCatching { queue.restoreHistoryAccess(task.id, wrongFolder) }.isFailure)
+            assertEquals(task, database.queue().task(task.id))
+            assertEquals(preferences, queue.settings.value)
+        } finally {
+            database.close()
+        }
+    }
+
     @Test fun optionalVideoFrameCoverIsEmbeddedWithoutChangingMp3Audio(): Unit = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("stage5Frame") == "live")
         val queue = DownloadQueue.get(context)

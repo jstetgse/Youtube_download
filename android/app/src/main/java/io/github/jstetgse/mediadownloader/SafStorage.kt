@@ -17,6 +17,13 @@ internal class StoragePermissionLost(cause: Throwable? = null) :
 internal class SafStorage(context: Context) {
     private val resolver = context.contentResolver
 
+    fun sameTree(first: Uri, second: Uri): Boolean =
+        first.authority == second.authority && DocumentsContract.isTreeUri(first) &&
+            DocumentsContract.isTreeUri(second) && DocumentsContract.getTreeDocumentId(first) == DocumentsContract.getTreeDocumentId(second)
+
+    fun hasReadAccess(tree: Uri): Boolean =
+        resolver.persistedUriPermissions.any { it.isReadPermission && sameTree(it.uri, tree) }
+
     suspend fun remember(tree: Uri): StorageChoice = withContext(Dispatchers.IO) {
         val parent = parent(tree)
         val existing = resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission }

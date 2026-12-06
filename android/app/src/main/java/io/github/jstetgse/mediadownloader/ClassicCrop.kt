@@ -48,6 +48,11 @@ internal fun dragCrop(window: CoverWindow, dx: Float, dy: Float, x: CropEdge, y:
 @Composable
 internal fun ClassicCropScreen(id: String, cover: MusicCover, model: DownloadViewModel,
     back: () -> Unit, apply: (CoverWindow) -> Unit) {
+    val editorChrome = LocalClassicEditorChrome.current
+    DisposableEffect(Unit) {
+        editorChrome(true)
+        onDispose { editorChrome(false) }
+    }
     val preview by produceState<Pair<Boolean, Bitmap?>>(false to null, id, cover.original) {
         value = true to optional { model.artwork.preview(id, cover.original) }
     }

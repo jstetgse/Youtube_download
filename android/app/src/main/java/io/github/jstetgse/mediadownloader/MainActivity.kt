@@ -34,6 +34,12 @@ class MainActivity : ComponentActivity() {
         if (uri != null && id != null) model.saveFolder(id, uri)
     }
     private var pendingFolderTask: String? = null
+    private var pendingHistoryTask: String? = null
+    private val historyDestination = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val id = pendingHistoryTask
+        pendingHistoryTask = null
+        if (uri != null && id != null) model.restoreHistoryAccess(id, uri)
+    }
     private var afterNotificationPermission: (() -> Unit)? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         val action = afterNotificationPermission
@@ -44,6 +50,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingFolderTask = savedInstanceState?.getString("folderTask")
+        pendingHistoryTask = savedInstanceState?.getString("historyFolderTask")
         enableEdgeToEdge()
         if (savedInstanceState == null) handleShare(intent)
         setContent {
@@ -55,6 +62,7 @@ class MainActivity : ComponentActivity() {
                     { artistDestination.launch(null) },
                     { defaultDestination.launch(null) },
                     { id -> pendingFolderTask = id; taskDestination.launch(null) },
+                    { id, tree -> pendingHistoryTask = id; historyDestination.launch(tree) },
                     { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         android.net.Uri.parse("package:" + packageName))) })
             }
@@ -63,6 +71,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("folderTask", pendingFolderTask)
+        outState.putString("historyFolderTask", pendingHistoryTask)
         super.onSaveInstanceState(outState)
     }
 

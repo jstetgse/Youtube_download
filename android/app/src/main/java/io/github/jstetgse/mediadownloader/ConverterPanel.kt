@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.Button
@@ -30,8 +30,12 @@ internal fun ConverterPanel(
     val options = state.localOptions
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.localSource == null) {
-            ClassicPreference("미디어 파일 선택", "MP4, MKV, WebM · MP3, WAV, FLAC 등", R.drawable.classic_file,
-                enabled = !state.busy, action = pickLocal)
+            Column(Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ClassicIcon(R.drawable.classic_folder)
+                Text("MP4, MKV, WebM · MP3, WAV, FLAC 등", style = MaterialTheme.typography.body2, color = classicSecondary())
+                Button(onClick = pickLocal, enabled = !state.busy) { Text("미디어 파일 선택") }
+            }
         }
         if (state.inspecting) {
             Text("원본을 읽고 분석 중")
@@ -42,7 +46,7 @@ internal fun ConverterPanel(
         val info = selection.info
         val video = info.video
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ClassicThumbnail(Modifier.size(88.dp, 58.dp), file = selection.uri, audio = video == null)
+            ClassicThumbnail(mediaSize(video == null), file = selection.uri, audio = video == null)
             Column(Modifier.weight(1f)) {
                 ClassicTextLine(selection.name, listOfNotNull(video?.let { "${it.width} × ${it.height}" },
                     mediaTime(info.duration)).joinToString(" · "))
@@ -59,9 +63,11 @@ internal fun ConverterPanel(
                 "arib-std-b67" -> " · HLG"
                 else -> ""
             }
-            Text(video.codec + " · " + size + " · " + fps + kind + orientation + bitrate)
+            Text(video.codec + " · " + size + " · " + fps + kind + orientation + bitrate,
+                style = MaterialTheme.typography.body2, color = classicSecondary())
         }
-        info.audio?.let { Text("오디오 · " + it.codec + if (it.bitrate > 0) " · " + it.bitrate / 1000 + " kbps" else "") }
+        info.audio?.let { Text("오디오 · " + it.codec + if (it.bitrate > 0) " · " + it.bitrate / 1000 + " kbps" else "",
+            style = MaterialTheme.typography.body2, color = classicSecondary()) }
         if (info.hdr.dynamic.isNotEmpty()) Text(info.hdr.dynamic.joinToString("·") + " 보존은 지원 범위 밖입니다.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ClassicOption("MP4", state.localFormat == OutputFormat.MP4, !state.busy && video != null) { model.setLocalFormat(OutputFormat.MP4) }
@@ -133,5 +139,5 @@ private fun CheckOption(label: String, value: Boolean, enabled: Boolean, changed
 
 @Composable
 private fun <T> Choice(title: String, selected: String, items: List<T>, label: (T) -> String, enabled: Boolean, onSelected: (T) -> Unit) {
-    ClassicChoice(title, selected, items, label, enabled, onSelected)
+    ClassicChoice(title, selected, items, label, enabled, select = onSelected)
 }

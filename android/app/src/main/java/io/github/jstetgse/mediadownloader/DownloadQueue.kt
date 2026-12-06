@@ -367,12 +367,22 @@ internal class DownloadQueue internal constructor(
     suspend fun fileState(task: DownloadTask): String = try {
         if (task.receiptUri == null) "파일을 찾을 수 없음"
         else if (task.folderUri != null) {
-            if (saf.exists(task)) saf.location(task) ?: "파일을 찾을 수 없음" else "파일을 찾을 수 없음"
+            if (!saf.hasReadAccess(Uri.parse(task.folderUri))) "저장소 접근 권한 없음"
+            else if (saf.exists(task)) saf.location(task) ?: "파일을 찾을 수 없음" else "파일을 찾을 수 없음"
         } else storage.savedLocation(task) ?: "파일을 찾을 수 없음"
     } catch (_: SecurityException) {
         "저장소 접근 권한 없음"
     } catch (_: Exception) {
         "저장 위치 확인 불가"
+    }
+
+    suspend fun restoreHistoryAccess(id: String, selected: Uri): String = commands.withLock {
+        val task = checkNotNull(dao.task(id))
+        val tree = task.folderUri?.let(Uri::parse)
+        check(task.state == TaskState.DONE && task.receiptUri != null && tree != null) { "복원할 저장 기록을 찾지 못했습니다." }
+        check(saf.sameTree(tree, selected)) { "이 파일을 저장한 기존 폴더를 선택하세요." }
+        saf.remember(selected)
+        fileState(task)
     }
 
     suspend fun usage(): StorageUsage = commands.withLock {
