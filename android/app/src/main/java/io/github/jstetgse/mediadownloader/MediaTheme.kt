@@ -17,17 +17,20 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
+internal val ClassicBar = Color(0xff394aa5)
+internal val ClassicStatus = Color(0xff29377d)
+
 private val light = lightColors(
     primary = Color(0xff394aa5), primaryVariant = Color(0xff2c3b89), secondary = Color(0xff394aa5),
     secondaryVariant = Color(0xff2c3b89), onSecondary = Color.White,
-    background = Color(0xfff3f5fc), surface = Color.White, onPrimary = Color.White,
-    onBackground = Color(0xff192044), onSurface = Color(0xff192044), error = Color(0xff9d332f),
+    background = Color(0xfffafafa), surface = Color.White, onPrimary = Color.White,
+    onBackground = Color(0xff212121), onSurface = Color(0xff212121), error = Color(0xff9d332f),
 )
 private val dark = darkColors(
     primary = Color(0xffaab8ff), primaryVariant = Color(0xffc0cbff), secondary = Color(0xffaab8ff),
     secondaryVariant = Color(0xffc0cbff), onSecondary = Color(0xff151c42),
-    background = Color(0xff14182b), surface = Color(0xff1c2239), onPrimary = Color(0xff151c42),
-    onBackground = Color(0xffeff2ff), onSurface = Color(0xffeff2ff), error = Color(0xffffb0af),
+    background = Color(0xff202124), surface = Color(0xff282a2d), onPrimary = Color(0xff151c42),
+    onBackground = Color(0xfff1f3f4), onSurface = Color(0xfff1f3f4), error = Color(0xffffb0af),
 )
 
 @Composable
@@ -37,7 +40,7 @@ internal fun MediaTheme(theme: AppTheme, content: @Composable () -> Unit) {
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = !night
+            isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = !night
         }
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false

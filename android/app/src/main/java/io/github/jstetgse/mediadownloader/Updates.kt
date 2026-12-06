@@ -43,11 +43,12 @@ internal data class AppUpdate(
     val tag: String, val version: String, val code: Long, val packageName: String,
     val size: Long, val sha256: String, val cert: String, val notes: String,
 )
-internal data class EngineUpdate(val version: String, val size: Long)
+internal data class EngineUpdate(val version: String, val size: Long, val notes: String = "")
 internal data class UpdateScreenState(
     val engineVersion: String = "2026.11.23",
     val app: AppUpdate? = null, val engine: EngineUpdate? = null,
     val apk: File? = null, val message: String? = null, val busy: Boolean = false,
+    val appCheckedAt: Long? = null, val engineCheckedAt: Long? = null,
 )
 
 internal fun compareVersion(first: String, second: String): Int {
@@ -280,7 +281,7 @@ internal class UpdateManager(private val context: Context, private val transport
         val file = checkNotNull(release.optJSONArray("assets").musicObjects().singleOrNull { it.optString("name") == "yt-dlp" })
         val size = file.getLong("size")
         check(size in 1..engineLimit)
-        return EngineUpdate(tag, size)
+        return EngineUpdate(tag, size, release.optString("body").take(8000))
     }
 
     suspend fun fetchEngine(update: EngineUpdate): File = withContext(Dispatchers.IO) {

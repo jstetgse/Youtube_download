@@ -21,6 +21,7 @@ internal data class SavedDownload(val uri: Uri, val format: OutputFormat)
 internal data class DownloadScreenState(
     val tab: AppTab = AppTab.DOWNLOAD,
     val input: String = "",
+    val shareSequence: Int = 0,
     val batchInput: String = "",
     val batch: Boolean = false,
     val batchFormat: OutputFormat = OutputFormat.MP4,
@@ -102,6 +103,7 @@ internal class DownloadViewModel(private val application: Application) : Android
         tab(AppTab.DOWNLOAD)
         setMode(false)
         setInput(link)
+        mutableState.update { it.copy(shareSequence = it.shareSequence + 1) }
     }
 
     fun inspect() {
@@ -231,6 +233,17 @@ internal class DownloadViewModel(private val application: Application) : Android
             artistId = it.artistId.takeUnless { key == "artist" && value != state.value.musicDetails.tags[key] }, untagged = false) }
         mutableState.update { it.copy(musicDetails = details) }
         viewModelScope.launch { queue.saveMusicReview(id, details) }
+    }
+
+    fun saveMusicTags(tags: Map<String, String>) = runOperation {
+        val id = state.value.musicId ?: return@runOperation
+        val current = state.value.musicDetails
+        val edited = tags.filterKeys { it in musicTagLabels }.mapValues { it.value.take(256) }
+        val details = current.copy(tags = current.tags + edited,
+            artistId = current.artistId.takeIf { current.tags["artist"].orEmpty() == edited["artist"].orEmpty() },
+            untagged = false)
+        queue.saveMusicReview(id, details)
+        queue.review(id)?.let { loadMusicReview(it) }
     }
 
     private fun changeMusic(inspecting: Boolean = false, block: suspend (String, MusicDetails) -> MusicDetails) = runOperation(inspecting) {
@@ -396,7 +409,8 @@ internal class DownloadViewModel(private val application: Application) : Android
 
     fun checkAppUpdate() = updateOperation {
         val candidate = updates.findApp()
-        it.copy(app = candidate, apk = null, message = if (candidate == null) "설치할 새 앱 버전이 없습니다." else "새 앱 버전이 있습니다.")
+        it.copy(app = candidate, apk = null, appCheckedAt = System.currentTimeMillis(),
+            message = if (candidate == null) "설치할 새 앱 버전이 없습니다." else "새 앱 버전이 있습니다.")
     }
 
     fun downloadAppUpdate() = updateOperation {
@@ -411,7 +425,8 @@ internal class DownloadViewModel(private val application: Application) : Android
 
     fun checkEngineUpdate() = updateOperation {
         val candidate = updates.findEngine(queue.engine.activeVersion())
-        it.copy(engine = candidate, message = if (candidate == null) "현재 yt-dlp가 최신입니다." else "새 엔진 버전이 있습니다.")
+        it.copy(engine = candidate, engineCheckedAt = System.currentTimeMillis(),
+            message = if (candidate == null) "현재 yt-dlp가 최신입니다." else "새 엔진 버전이 있습니다.")
     }
 
     fun applyEngineUpdate() = updateOperation {

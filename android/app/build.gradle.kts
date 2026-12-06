@@ -19,8 +19,8 @@ android {
         applicationId = "io.github.jstetgse.mediadownloader"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.0.0-alpha05"
+        versionCode = 6
+        versionName = "1.0.0-alpha06"
         ndk.abiFilters += "arm64-v8a"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val updatePublicKey = providers.gradleProperty("androidUpdatePublicKey").orElse("").get()
@@ -82,7 +82,7 @@ extensions.configure<ApplicationAndroidComponentsExtension> {
         variant.sources.res?.addGeneratedSourceDirectory(bundleYtDlp, BundleYtDlp::resources)
         if (variant.buildType == "debug" && providers.gradleProperty("stage5UpdateFixture").orNull == "true") {
             variant.outputs.forEach {
-                it.versionCode.set(6)
+                it.versionCode.set(7)
                 it.versionName.set("1.0.1")
             }
         }
