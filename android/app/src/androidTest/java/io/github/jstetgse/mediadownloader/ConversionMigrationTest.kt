@@ -19,17 +19,20 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ConversionMigrationTest {
-    @Test fun migratesVersionOneAndQueuesLocalAfterExistingDownload(): Unit = runBlocking {
+    @Test fun migratesVersionOneAndQueuesLocalAfterExistingDownload() = migrate(1)
+    @Test fun migratesVersionTwoAndPreservesConversionReceipt() = migrate(2)
+
+    private fun migrate(version: Int): Unit = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val legacy = instrumentation.context.assets.open("io.github.jstetgse.mediadownloader.QueueDatabase/1.json")
+        val legacy = instrumentation.context.assets.open("io.github.jstetgse.mediadownloader.QueueDatabase/" + version + ".json")
             .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
         val name = "migration-stage3-" + UUID.randomUUID() + ".db"
         val doneId = UUID.randomUUID().toString()
         val waitingId = UUID.randomUUID().toString()
         val oldOpenHelper = FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(context).name(name).callback(
-                object : SupportSQLiteOpenHelper.Callback(1) {
+                object : SupportSQLiteOpenHelper.Callback(version) {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         val entities = legacy.getJSONArray("entities")
                         for (i in 0 until entities.length()) {
@@ -58,14 +61,16 @@ class ConversionMigrationTest {
                     arrayOf(doneId))
                 db.execSQL("INSERT INTO DownloadTask (id,position,videoId,url,format,state) " +
                     "VALUES (?,2,'NPdgPZ0u3zQ','https://youtu.be/NPdgPZ0u3zQ','MP3','waiting')", arrayOf(waitingId))
+                if (version == 2) db.execSQL("UPDATE DownloadTask SET localOptions = 'original', encoderLabel = '스트림 복사' WHERE id = ?", arrayOf(doneId))
             }
-            val db = Room.databaseBuilder(context, QueueDatabase::class.java, name).addMigrations(QUEUE_1_TO_2).build()
+            val db = Room.databaseBuilder(context, QueueDatabase::class.java, name).addMigrations(QUEUE_1_TO_2, QUEUE_2_TO_3).build()
             try {
                 val queue = DownloadQueue(context, db)
                 val old = queue.tasks.first()
                 assertEquals(listOf(doneId, waitingId), old.map { it.id })
                 assertEquals("old-hash", old.first().receiptSha256)
-                assertNull(old.first().localOptions)
+                assertEquals(if (version == 2) "original" else null, old.first().localOptions)
+                assertNull(old.first().music)
                 assertEquals(QueueMode.PAUSED.name, queue.status.first()?.mode)
                 val track = MediaTrack(0, "h264", 320, 180, 1.0, 24.0, 400000, 0.0, 2.0, 0,
                     "yuv420p", 8, "", "", "", "tv")

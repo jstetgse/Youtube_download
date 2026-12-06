@@ -29,3 +29,4 @@ Windows v1.2.1 커밋 `15634a7`을 기준으로 만든 Android 10 이상 ARM64 �
 - [첫 APK 빌드 및 기기 검증 결과](docs/verification.md)
 - [2단계 대기열 빌드와 검증 결과](docs/stage2-verification.md)
 - [3단계 로컬 변환 대응표와 지원 범위](docs/stage3-conversion.md)
+- [4단계 음악 태그와 앨범 커버](docs/stage4-music.md)

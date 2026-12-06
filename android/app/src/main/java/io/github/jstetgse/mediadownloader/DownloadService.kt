@@ -160,8 +160,13 @@ class DownloadService : Service() {
                 }
             } catch (exception: Exception) {
                 val offline = !task.isLocal && (exception is NetworkUnavailable || !networkAvailable())
-                result = if (offline || exception is DeviceTooHot) TaskState.INTERRUPTED else TaskState.FAILED
+                result = when {
+                    exception is MusicTagFailure -> TaskState.TAG_REVIEW
+                    offline || exception is DeviceTooHot -> TaskState.INTERRUPTED
+                    else -> TaskState.FAILED
+                }
                 error = when {
+                    exception is MusicTagFailure -> exception.message
                     offline -> "인터넷 연결을 확인한 뒤 대기열을 재개하세요."
                     isStorageFailure(exception) ->
                         DownloadQueue.SPACE_ERROR
@@ -207,13 +212,14 @@ class DownloadService : Service() {
         val ready = File(work, "ready." + format.extension)
         var title = task.title ?: task.videoId
         if (!ready.isFile) {
+            check(task.musicOriginalBytes == null) { "보존한 원본 MP3를 찾을 수 없습니다." }
             if (!networkAvailable()) throw NetworkUnavailable()
             val info = queue.engine.inspect(task.url)
             title = info.title
             queue.setTitle(task.id, title)
             withContext(Dispatchers.IO) {
                 // Only downloader continuation files are trusted after an unfinished post-processing step.
-                work.listFiles()?.filter { file -> file.isFile && !isContinuationFile(file.name) }
+                work.listFiles()?.filter { file -> file.isFile && file.name != "music-cover" && !isContinuationFile(file.name) }
                     ?.forEach { check(it.delete()) { "이전 임시 결과를 정리할 수 없습니다." } }
             }
             val checkedTask = task.copy(title = title)
@@ -236,7 +242,25 @@ class DownloadService : Service() {
         } else {
             storage.validate(ready, format)
         }
-        save(task, ready, title, format)
+        val result = if (task.music != null) {
+            queue.markMusicOriginal(task.id, ready.length())
+            if (task.originalOnly == true) ready else try {
+                report(task, "음악 태그와 커버 기록 중", force = true)
+                val details = MusicDetails.decode(task.music)
+                val image = details.cover?.let { cover ->
+                    withContext(Dispatchers.IO) {
+                        val file = File(work, "music-cover")
+                        check(file.length() in 1..1024L * 1024) { "확정한 앨범 커버를 찾을 수 없습니다." }
+                        file.readBytes().also { check(musicSha(it) == cover.output) { "확정한 앨범 커버의 내용이 달라졌습니다." } }
+                    }
+                }
+                writeMusicTags(ready, File(work, "tagged.mp3"), details, image).also { storage.validate(it, format) }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                throw MusicTagFailure(failure)
+            }
+        } else ready
+        save(task, result, title, format)
     }
 
     private suspend fun save(task: DownloadTask, ready: File, title: String, format: OutputFormat) {

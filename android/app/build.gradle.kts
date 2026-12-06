@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.jstetgse.mediadownloader"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.0.0-alpha03"
+        versionCode = 4
+        versionName = "1.0.0-alpha04"
         ndk.abiFilters += "arm64-v8a"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

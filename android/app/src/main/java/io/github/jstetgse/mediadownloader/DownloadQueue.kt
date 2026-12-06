@@ -4,11 +4,15 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.Room
 import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
+import java.io.File
+import java.io.FileOutputStream
 
 internal data class Registration(val added: Int, val issues: List<String>)
 internal data class RunningDownload(val id: String, val status: String, val fraction: Float?, val eta: Long?, val speed: String? = null)
@@ -16,13 +20,17 @@ internal data class RunningDownload(val id: String, val status: String, val frac
 internal class DownloadQueue internal constructor(
     context: Context,
     private val database: QueueDatabase = Room.databaseBuilder(context, QueueDatabase::class.java, "downloads.db")
-        .addMigrations(QUEUE_1_TO_2).build(),
+        .addMigrations(QUEUE_1_TO_2, QUEUE_2_TO_3).build(),
 ) {
     private val dao = database.queue()
     private val commands = Mutex()
     val storage = DownloadStorage(context)
     val engine = DownloadEngine(context)
     val converter = LocalConverter(context, engine)
+    private val musicHttp = MusicHttp()
+    val music = MusicBrainzClient(musicHttp)
+    val artwork = MusicArtwork(context, engine, musicHttp)
+    val reviews = dao.observeReviews()
     val tasks = dao.observeTasks()
     val status = dao.observeStatus()
     private val mutableProgress = MutableStateFlow<RunningDownload?>(null)
@@ -41,7 +49,94 @@ internal class DownloadQueue internal constructor(
         }
         val keepWork = dao.tasks().filter { it.state !in listOf(TaskState.DONE, TaskState.CANCELLED) }
         storage.cleanStartup(keepWork.mapTo(mutableSetOf()) { it.id })
+        artwork.clean(dao.reviews().mapTo(mutableSetOf()) { it.id })
         restored = true
+    }
+
+    suspend fun createMusicReviews(input: String): List<String> = commands.withLock {
+        val rows = dao.reviews()
+        val issues = mutableListOf<String>()
+        val known = rows.mapTo(mutableSetOf()) { it.url }
+        var position = rows.lastOrNull()?.position ?: 0
+        for ((index, line) in input.lineSequence().take(250).withIndex()) {
+            if (line.isBlank()) continue
+            val link = YouTubeLink.canonical(line)
+            if (link == null) {
+                issues += (index + 1).toString() + "행: 유효한 영상 링크를 입력하세요."
+                continue
+            }
+            if (link in known) continue
+            if (known.size >= 100) {
+                issues += "검토 초안은 최대 100곡까지 저장할 수 있습니다."
+                break
+            }
+            known.add(link)
+            dao.saveReview(MusicReview(UUID.randomUUID().toString(), link, ++position, null, null, false))
+        }
+        issues
+    }
+
+    suspend fun review(id: String) = dao.review(id)
+    suspend fun reviewRows() = dao.reviews()
+
+    suspend fun saveMusicReview(id: String, details: MusicDetails, title: String? = null, confirmed: Boolean = false) =
+        commands.withLock {
+            val row = dao.review(id) ?: return@withLock
+            dao.saveReview(row.copy(metadata = details.encode(), title = title ?: row.title, confirmed = confirmed))
+            artwork.prune(id, details.cover)
+        }
+
+    suspend fun deleteMusicReview(id: String) = commands.withLock {
+        dao.deleteReview(id)
+        artwork.remove(id)
+    }
+
+    suspend fun registerMusic(): Registration = commands.withLock {
+        var count = 0
+        val issues = mutableListOf<String>()
+        val format = OutputFormat.MP3.name
+        for (review in dao.reviews().filter { it.confirmed }) {
+            val details = MusicDetails.decode(review.metadata)
+            val video = review.url.substringAfter("?v=")
+            if (hasEquivalent(video, format, null)) {
+                issues += (review.title ?: video) + ": 이미 작업이나 완료 파일이 있습니다."
+                continue
+            }
+            if (dao.tasks().count { isLive(it.state) } >= 100) {
+                issues += "대기 중인 작업은 최대 100개입니다."
+                break
+            }
+            val id = UUID.randomUUID().toString()
+            try {
+                if (!details.untagged) details.cover?.let { cover ->
+                    val bytes = artwork.bytes(review.id, cover)
+                    val folder = storage.prepare(id)
+                    withContext(Dispatchers.IO) {
+                        FileOutputStream(File(folder, "music-cover")).use { it.write(bytes); it.fd.sync() }
+                    }
+                }
+                database.withTransaction {
+                    dao.insert(DownloadTask(id, dao.lastPosition() + 1, video, review.url, format, null, review.title,
+                        music = details.takeUnless { it.untagged }?.encode()))
+                    dao.deleteReview(review.id)
+                }
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                storage.cleanWork(id)
+                issues += (review.title ?: video) + ": " + (failure.message ?: "등록에 실패했습니다.")
+                continue
+            }
+            artwork.remove(review.id)
+            count++
+        }
+        Registration(count, issues)
+    }
+
+    suspend fun markMusicOriginal(id: String, bytes: Long) = commands.withLock {
+        val row = dao.task(id) ?: return@withLock
+        if (row.music != null && row.state == TaskState.RUNNING && row.musicOriginalBytes == null) {
+            dao.update(row.copy(musicOriginalBytes = bytes))
+        }
     }
 
     suspend fun register(input: String, format: OutputFormat, quality: Int?, title: String? = null): Registration =
@@ -76,7 +171,8 @@ internal class DownloadQueue internal constructor(
     private suspend fun hasEquivalent(videoId: String, format: String, quality: Int?, except: String? = null): Boolean {
         for (row in dao.equivalents(videoId, format, quality)) {
             if (row.id == except) continue
-            if (isLive(row.state) || (row.receiptUri != null && row.state != TaskState.DONE)) return true
+            if (isLive(row.state) || row.state == TaskState.TAG_REVIEW ||
+                (row.receiptUri != null && row.state != TaskState.DONE)) return true
             if (row.state == TaskState.DONE && storage.savedState(row, verify = false) != SavedState.MISSING) return true
         }
         return false
@@ -136,10 +232,11 @@ internal class DownloadQueue internal constructor(
 
     suspend fun cancelWaiting() = commands.withLock {
         for (row in dao.tasks().filter { it.state == TaskState.INTERRUPTED && it.receiptUri != null }) {
-            settle(row, TaskState.CANCELLED, null)
+            settle(row, if (row.musicOriginalBytes == null) TaskState.CANCELLED else TaskState.TAG_REVIEW, null)
         }
         database.withTransaction {
             dao.cancelWaiting()
+            dao.cancelPendingTags()
             dao.putStatus(QueueStatus(mode = QueueMode.PAUSED.name))
         }
         for (row in dao.tasks().filter { it.state == TaskState.CANCELLED }) storage.cleanWork(row.id)
@@ -154,8 +251,17 @@ internal class DownloadQueue internal constructor(
             if (row.state != TaskState.DONE && row.receiptUri != null) return@withLock "이전 저장 결과를 확인할 수 없습니다."
         }
         when (action) {
+            QueueEdit.RETRY_TAG, QueueEdit.SAVE_ORIGINAL -> {
+                if (row.state != TaskState.TAG_REVIEW || row.musicOriginalBytes == null) {
+                    return@withLock "보존된 MP3 작업만 선택할 수 있습니다."
+                }
+                dao.update(row.copy(state = TaskState.WAITING, error = null, position = dao.lastPosition() + 1,
+                    originalOnly = action == QueueEdit.SAVE_ORIGINAL))
+            }
             QueueEdit.RETRY -> {
-                if (isLive(row.state) || row.state == TaskState.DONE) return@withLock "이미 대기 중이거나 완료된 작업입니다."
+                if (isLive(row.state) || row.state in listOf(TaskState.DONE, TaskState.TAG_REVIEW)) {
+                    return@withLock "이미 대기 중이거나 완료된 작업입니다."
+                }
                 val duplicate = if (row.isLocal) {
                     dao.equivalents(row.videoId, row.format, row.quality).any {
                         it.id != row.id && it.localOptions == row.localOptions && isLive(it.state)
@@ -206,7 +312,12 @@ internal class DownloadQueue internal constructor(
     suspend fun finish(id: String, outcome: String, error: String? = null) = commands.withLock {
         val row = dao.task(id) ?: return@withLock
         if (row.state != TaskState.RUNNING) return@withLock
-        val result = if (outcome == TaskState.DONE) row.copy(state = TaskState.DONE) else resolve(row, outcome, error)
+        val result = when {
+            outcome == TaskState.DONE -> row.copy(state = TaskState.DONE)
+            outcome == TaskState.CANCELLED && row.musicOriginalBytes != null ->
+                resolve(row, TaskState.TAG_REVIEW, "음악 처리를 취소했습니다. 원본 MP3가 보존되었습니다.")
+            else -> resolve(row, outcome, error)
+        }
         database.withTransaction {
             dao.update(result)
             if (dao.status()?.mode == QueueMode.PAUSE_AFTER_CURRENT.name ||
@@ -256,6 +367,6 @@ internal class DownloadQueue internal constructor(
     }
 }
 
-internal enum class QueueEdit { RETRY, REMOVE, UP, DOWN }
+internal enum class QueueEdit { RETRY, REMOVE, UP, DOWN, RETRY_TAG, SAVE_ORIGINAL }
 
 internal fun DownloadTask.savedUri(): Uri? = receiptUri?.let(Uri::parse)?.takeIf { state == TaskState.DONE }

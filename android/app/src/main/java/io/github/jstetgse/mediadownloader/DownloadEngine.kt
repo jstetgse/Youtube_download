@@ -20,6 +20,11 @@ internal data class VideoInfo(
     val channel: String,
     val qualities: List<Int>,
     val hasAudio: Boolean,
+    val duration: Double = 0.0,
+    val track: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val thumbnails: List<MusicThumbnail> = emptyList(),
 )
 
 internal enum class OutputFormat(val extension: String, val mimeType: String) {
@@ -54,7 +59,16 @@ internal class DownloadEngine(private val context: Context) {
                 format.optInt("height").takeIf { it > 0 }?.let(qualities::add)
             }
         }
-        return VideoInfo(url, result.getString("title"), result.optString("channel"), qualities.sortedDescending(), hasAudio)
+        val thumbnails = result.optJSONArray("thumbnails").musicObjects().take(75).map {
+            MusicThumbnail(it.optString("url"), it.optInt("width"), it.optInt("height"))
+        }
+        val credits = result.optJSONArray("artists")?.let { artists ->
+            (0 until minOf(artists.length(), 20)).mapNotNull { (artists.opt(it) as? String)?.trim()?.takeIf(String::isNotBlank) }
+                .joinToString(", ").take(256).takeIf(String::isNotEmpty)
+        }
+        return VideoInfo(url, result.getString("title"), result.optString("channel"), qualities.sortedDescending(), hasAudio,
+            result.optDouble("duration", 0.0), result.musicText("track"), credits ?: result.musicText("artist"),
+            result.musicText("album"), thumbnails)
     }
 
     suspend fun download(
@@ -114,6 +128,13 @@ internal class DownloadEngine(private val context: Context) {
 
     suspend fun ffmpeg(options: List<String>, onLine: ((String) -> Unit)? = null): String =
         executeNative(listOf(File(bin, "libffmpeg.so").absolutePath, "-nostdin") + options, onLine)
+
+    suspend fun coverSection(video: VideoInfo, seconds: Double, output: File) {
+        execute(video.url, listOf("-f", "bv[ext=mp4][height<=720]/b[ext=mp4][height<=720]",
+            "--download-sections", "*${seconds.toInt()}-${seconds.toInt() + 2}", "--max-filesize", "8M",
+            "--downloader-args", "ffmpeg:-fs 8388608", "--no-mtime", "-o", output.absolutePath)) { }
+        check(output.isFile && output.length() in 1..8L * 1024 * 1024) { "영상 구간을 가져오지 못했습니다." }
+    }
 
     private suspend fun executeNative(args: List<String>, onLine: ((String) -> Unit)?): String =
         lock.withLock {

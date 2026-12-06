@@ -52,6 +52,12 @@ class MainActivity : ComponentActivity() {
     private val localPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(model::selectLocal)
     }
+    private val imagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(model::selectMusicImage)
+    }
+    private val artistDestination = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let(model::exportMusicArtist)
+    }
     private var afterNotificationPermission: (() -> Unit)? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         val action = afterNotificationPermission
@@ -67,9 +73,10 @@ class MainActivity : ComponentActivity() {
             val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFFABC7FF))
             else lightColorScheme(primary = Color(0xFF285AAA))
             MaterialTheme(colorScheme = colors) {
-                DownloadScreen(model, ::openFile, ::withNotificationPermission) {
-                    localPicker.launch(arrayOf("video/*", "audio/*", "application/octet-stream"))
-                }
+                DownloadScreen(model, ::openFile, ::withNotificationPermission,
+                    { localPicker.launch(arrayOf("video/*", "audio/*", "application/octet-stream")) },
+                    { imagePicker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) },
+                    { artistDestination.launch(null) })
             }
         }
     }
@@ -119,11 +126,14 @@ private fun DownloadScreen(
     openFile: (SavedDownload) -> Unit,
     withNotificationPermission: (() -> Unit) -> Unit,
     pickLocal: () -> Unit,
+    pickImage: () -> Unit,
+    saveArtist: () -> Unit,
 ) {
     val state by model.state.collectAsState()
     val tasks by model.tasks.collectAsState()
     val mode by model.queueStatus.collectAsState()
     val progress by model.progress.collectAsState()
+    val reviews by model.reviews.collectAsState()
     var confirmCancelAll by remember { mutableStateOf(false) }
     val running = tasks.firstOrNull { it.state == TaskState.RUNNING }
     val queued = tasks.any { it.state == TaskState.WAITING || it.state == TaskState.INTERRUPTED }
@@ -142,7 +152,9 @@ private fun DownloadScreen(
                     OutlinedButton(onClick = model::openConverter, enabled = !state.busy && !state.local) { Text("파일 변환") }
                 }
             }
-            if (state.local) {
+            if (state.musicOpen) {
+                item { MusicReviewPanel(state, reviews, model, pickImage, saveArtist, withNotificationPermission) }
+            } else if (state.local) {
                 item { ConverterPanel(state, model, withNotificationPermission, pickLocal) }
             } else if (state.batch) {
                 item {
@@ -162,10 +174,14 @@ private fun DownloadScreen(
                                 Text("일괄 등록")
                             }
                         }
+                        if (state.batchFormat == OutputFormat.MP3) MusicToggle(state, model, reviews.size)
                     }
                 }
             } else {
-                item { SingleLink(state, model, withNotificationPermission) }
+                item {
+                    SingleLink(state, model, withNotificationPermission)
+                    MusicToggle(state, model, reviews.size)
+                }
             }
             state.message?.let { item { Text(it) } }
             state.error?.let { item { SelectionContainer { Text(it, color = MaterialTheme.colorScheme.error) } } }
@@ -269,6 +285,7 @@ private fun QueueRow(task: DownloadTask, progress: RunningDownload?, mode: Strin
                 TaskState.DONE -> "저장 완료"
                 TaskState.CANCELLED -> "취소됨"
                 TaskState.INTERRUPTED -> "중단됨"
+                TaskState.TAG_REVIEW -> "태그 기록 실패 · 사용자 결정 대기"
                 else -> "실패"
             }
             val quality = task.quality?.let { " " + it + "p" }.orEmpty()
@@ -283,6 +300,9 @@ private fun QueueRow(task: DownloadTask, progress: RunningDownload?, mode: Strin
                 else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
             }
             task.error?.let { SelectionContainer { Text(it) } }
+            if (task.state == TaskState.TAG_REVIEW) {
+                PendingMusicActions(task, model)
+            }
             Row {
                 task.savedUri()?.let { uri ->
                     TextButton(onClick = { openFile(SavedDownload(uri, OutputFormat.valueOf(task.format))) }) { Text("파일 열기") }
@@ -294,7 +314,7 @@ private fun QueueRow(task: DownloadTask, progress: RunningDownload?, mode: Strin
                 if (task.state in listOf(TaskState.FAILED, TaskState.CANCELLED, TaskState.INTERRUPTED)) {
                     TextButton(onClick = { model.edit(task.id, QueueEdit.RETRY) }) { Text("재시도") }
                 }
-                if (task.state != TaskState.RUNNING && task.state != TaskState.DONE) {
+                if (task.state !in listOf(TaskState.RUNNING, TaskState.DONE, TaskState.TAG_REVIEW)) {
                     TextButton(onClick = { model.edit(task.id, QueueEdit.REMOVE) }) { Text("목록에서 제거") }
                 }
             }

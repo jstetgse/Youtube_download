@@ -33,15 +33,27 @@ internal data class DownloadScreenState(
     val localSource: LocalSelection? = null,
     val localFormat: OutputFormat = OutputFormat.MP4,
     val localOptions: LocalOptions = LocalOptions(),
+    val autoMusic: Boolean = false,
+    val musicOpen: Boolean = false,
+    val musicId: String? = null,
+    val musicDetails: MusicDetails = MusicDetails(),
+    val musicResult: MusicResult? = null,
+    val musicBytes: Long = 0L,
 )
 
 internal class DownloadViewModel(private val application: Application) : AndroidViewModel(application) {
     private val queue = DownloadQueue.get(application)
-    private val mutableState = MutableStateFlow(DownloadScreenState())
+    private val musicPreferences = application.getSharedPreferences("music", Application.MODE_PRIVATE)
+    private val mutableState = MutableStateFlow(DownloadScreenState(autoMusic = musicPreferences.getBoolean("auto", false)))
     val state = mutableState.asStateFlow()
     val tasks = queue.tasks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val queueStatus = queue.status.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val progress = queue.progress
+    val reviews = queue.reviews.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val artwork = queue.artwork
+    private val videoCache = LinkedHashMap<String, VideoInfo>()
+    private val resultCache = LinkedHashMap<String, MusicResult>()
+    private var startAfterMusicReview = false
     private var operation: Job? = null
     private var pendingShare: String? = null
 
@@ -57,8 +69,8 @@ internal class DownloadViewModel(private val application: Application) : Android
         }
     }
 
-    fun setMode(batch: Boolean) = mutableState.update { if (it.busy) it else it.copy(batch = batch, local = false) }
-    fun openConverter() = mutableState.update { if (it.busy) it else it.copy(local = true, message = null, error = null) }
+    fun setMode(batch: Boolean) = mutableState.update { if (it.busy) it else it.copy(batch = batch, local = false, musicOpen = false) }
+    fun openConverter() = mutableState.update { if (it.busy) it else it.copy(local = true, musicOpen = false, message = null, error = null) }
     fun setBatchFormat(format: OutputFormat) = mutableState.update { it.copy(batchFormat = format) }
     fun setBatchInput(value: String) = mutableState.update { it.copy(batchInput = value.take(65536), error = null) }
     fun setQuality(quality: Int) = mutableState.update { it.copy(quality = quality) }
@@ -96,13 +108,193 @@ internal class DownloadViewModel(private val application: Application) : Android
     fun download(format: OutputFormat, start: Boolean) {
         val current = state.value
         val video = current.info ?: return
+        if (format == OutputFormat.MP3 && current.autoMusic) {
+            videoCache[video.url] = video
+            startAfterMusicReview = start
+            beginMusicReview(video.url)
+            return
+        }
         val quality = if (format == OutputFormat.MP4) current.quality ?: return else null
         register(video.url, format, quality, video.title, start)
     }
 
     fun registerBatch() {
         val value = state.value
+        if (value.batchFormat == OutputFormat.MP3 && value.autoMusic) {
+            startAfterMusicReview = false
+            beginMusicReview(value.batchInput)
+            return
+        }
         register(value.batchInput, value.batchFormat, null, null, start = false)
+    }
+
+    fun setAutoMusic(enabled: Boolean) {
+        musicPreferences.edit().putBoolean("auto", enabled).apply()
+        mutableState.update { it.copy(autoMusic = enabled) }
+    }
+
+    private fun beginMusicReview(input: String) = runOperation(inspecting = true) {
+        val errors = queue.createMusicReviews(input)
+        val candidates = queue.reviewRows()
+        mutableState.update { it.copy(musicOpen = true, error = errors.joinToString("\n").ifBlank { null }) }
+        candidates.firstOrNull { it.url == YouTubeLink.canonical(input) }?.let { loadMusicReview(it) }
+        for (row in candidates.filter { it.metadata == null && !it.confirmed }) {
+            lookupMusic(row.id)
+        }
+    }
+
+    fun openMusicReviews() = runOperation {
+        startAfterMusicReview = false
+        mutableState.update { it.copy(musicOpen = true) }
+        if (state.value.musicId == null) queue.reviewRows().firstOrNull()?.let { loadMusicReview(it) }
+    }
+
+    fun closeMusicReviews() {
+        cancelInspection()
+        mutableState.update { it.copy(musicOpen = false) }
+    }
+
+    fun selectMusicReview(id: String) = runOperation {
+        queue.review(id)?.let { loadMusicReview(it) }
+    }
+
+    private suspend fun loadMusicReview(row: MusicReview) {
+        val details = MusicDetails.decode(row.metadata)
+        val size = artwork.reviewSize(row.id)
+        mutableState.update { it.copy(musicId = row.id, musicDetails = details, musicResult = resultCache[row.id], musicBytes = size) }
+    }
+
+    private suspend fun musicVideo(url: String): VideoInfo = videoCache[url] ?: queue.engine.inspect(url).also {
+        if (videoCache.size >= 100) videoCache.remove(videoCache.keys.first())
+        videoCache[url] = it
+    }
+
+    fun searchMusic(id: String, edition: String? = null) = runOperation(inspecting = true) { lookupMusic(id, edition) }
+
+    private suspend fun lookupMusic(id: String, edition: String? = null) {
+        val row = queue.review(id) ?: return
+        if (row.confirmed && edition == null) return
+        val video = optional { musicVideo(row.url) }
+        if (video == null || !video.hasAudio) {
+            resultCache[id] = MusicResult(emptyMap(), status = "영상 정보를 읽지 못했습니다 · 직접 입력하거나 다시 검색하세요.")
+            if (state.value.musicId == id) loadMusicReview(row)
+            return
+        }
+        val result = queue.music.lookup(video, edition)
+        resultCache[id] = result
+        val existing = MusicDetails.decode(row.metadata)
+        if (edition != null && result.edition != edition) {
+            if (state.value.musicId == id) loadMusicReview(row)
+            return
+        }
+        val newEdition = result.edition
+        val changed = existing.edition != newEdition && newEdition != null
+        val previous = if (changed) existing.tags - setOf("album", "albumArtist", "year", "track") else existing.tags
+        val cover = when {
+            existing.coverDisabled || existing.untagged -> null
+            existing.cover?.source == "사용자 이미지" -> existing.cover
+            existing.cover != null && !changed -> existing.cover
+            newEdition != null -> optional { artwork.official(id, newEdition) }
+            else -> null
+        }
+        val manuallyEditedArtist = existing.artistId == null && existing.tags["artist"] != null &&
+            existing.tags["artist"] != result.tags["artist"]
+        val details = existing.copy(tags = result.tags + previous, edition = newEdition ?: existing.edition,
+            artistId = (result.artistId ?: existing.artistId).takeUnless { manuallyEditedArtist },
+            cover = cover ?: existing.cover.takeUnless { changed })
+        queue.saveMusicReview(id, details, video.title)
+        if (state.value.musicId == id || state.value.musicId == null) queue.review(id)?.let { loadMusicReview(it) }
+    }
+
+    fun editMusicTag(key: String, value: String) {
+        if (state.value.busy || key !in musicTagLabels) return
+        val id = state.value.musicId ?: return
+        val details = state.value.musicDetails.let { it.copy(tags = it.tags + (key to value.take(256)),
+            artistId = it.artistId.takeUnless { key == "artist" && value != state.value.musicDetails.tags[key] }, untagged = false) }
+        mutableState.update { it.copy(musicDetails = details) }
+        viewModelScope.launch { queue.saveMusicReview(id, details) }
+    }
+
+    private fun changeMusic(inspecting: Boolean = false, block: suspend (String, MusicDetails) -> MusicDetails) = runOperation(inspecting) {
+        val id = state.value.musicId ?: return@runOperation
+        val updated = block(id, state.value.musicDetails)
+        queue.saveMusicReview(id, updated)
+        queue.review(id)?.let { loadMusicReview(it) }
+    }
+
+    fun allowCoverFallback(enabled: Boolean) = changeMusic(inspecting = enabled) { id, details ->
+        val row = queue.review(id)
+        val cover = if (enabled && details.cover == null && !details.coverDisabled && row != null) {
+            optional { artwork.youtube(id, musicVideo(row.url)) }
+        } else details.cover
+        details.copy(allowFallback = enabled, cover = cover)
+    }
+
+    fun noMusicEdition() = changeMusic { _, details ->
+        details.copy(edition = null, tags = details.tags - setOf("album", "albumArtist", "year", "track"),
+            cover = details.cover?.takeUnless { it.source == "정식 앨범 커버" })
+    }
+    fun noMusicCover() = changeMusic { _, details -> details.copy(cover = null, coverDisabled = true) }
+    fun selectMusicImage(uri: Uri) = changeMusic { id, details ->
+        details.copy(cover = artwork.custom(id, uri), coverDisabled = false, untagged = false)
+    }
+
+    fun chooseMusicCover(source: String) = changeMusic(inspecting = true) { id, details ->
+        val row = checkNotNull(queue.review(id))
+        val cover = when (source) {
+            "archive" -> artwork.official(id, checkNotNull(details.edition))
+            "frame" -> {
+                check(details.allowFallback)
+                artwork.frames(id, musicVideo(row.url))
+            }
+            else -> {
+                check(details.allowFallback)
+                artwork.youtube(id, musicVideo(row.url))
+            }
+        }
+        checkNotNull(cover) { "적합한 커버를 찾지 못했습니다. 다른 이미지 또는 커버 제외를 선택하세요." }
+        details.copy(cover = cover, coverDisabled = false, untagged = false)
+    }
+
+    fun cropMusicCover(mode: String, window: CoverWindow? = null) = changeMusic { id, details ->
+        details.copy(cover = artwork.edit(id, checkNotNull(details.cover), mode, window))
+    }
+
+    fun confirmMusic(untagged: Boolean = false) = runOperation {
+        val id = state.value.musicId ?: return@runOperation
+        val details = state.value.musicDetails
+        check(untagged || details.cover != null || details.tags.values.any(String::isNotBlank)) {
+            "태그나 커버를 입력하거나 태그 없이 확정하세요."
+        }
+        queue.saveMusicReview(id, details.copy(untagged = untagged), confirmed = true)
+        queue.review(id)?.let { loadMusicReview(it) }
+    }
+
+    fun removeMusicReview(id: String) = runOperation {
+        queue.deleteMusicReview(id)
+        resultCache.remove(id)
+        if (state.value.musicId == id) mutableState.update { it.copy(musicId = null, musicResult = null, musicBytes = 0) }
+    }
+
+    fun registerConfirmedMusic() = runOperation {
+        val result = queue.registerMusic()
+        mutableState.update { it.copy(musicId = null, musicResult = null,
+            message = result.added.toString() + "곡을 대기열에 등록했습니다.", error = result.issues.joinToString("\n").ifBlank { null }) }
+        if (result.added > 0 && startAfterMusicReview) command(QueueCommand.START)
+        startAfterMusicReview = false
+    }
+
+    fun exportMusicArtist(tree: Uri) = runOperation {
+        val id = checkNotNull(state.value.musicDetails.artistId)
+        val photo = checkNotNull(artistPhoto(queue.music, id)) { "출처와 라이선스를 확인한 사진이 없습니다." }
+        saveArtistPhoto(application, tree, photo)
+        mutableState.update { it.copy(message = "아티스트 사진과 출처를 저장했습니다.") }
+    }
+
+    fun decideMusicTask(id: String, original: Boolean) = runOperation {
+        val error = queue.edit(id, if (original) QueueEdit.SAVE_ORIGINAL else QueueEdit.RETRY_TAG)
+        mutableState.update { it.copy(error = error) }
+        if (error == null) command(QueueCommand.START)
     }
 
     fun selectLocal(uri: Uri) = runOperation(inspecting = true) {
