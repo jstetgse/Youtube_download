@@ -229,6 +229,9 @@ class DownloadService : Service() {
                         report(
                             checkedTask, if (update.processing) "미디어 처리 중" else "다운로드 중",
                             update.percent?.div(100), update.etaSeconds,
+                            speed = update.bytesPerSecond?.let {
+                                android.text.format.Formatter.formatShortFileSize(this@DownloadService, it) + "/s"
+                            },
                         )
                     }
                 }

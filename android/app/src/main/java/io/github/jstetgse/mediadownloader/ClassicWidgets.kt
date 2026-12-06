@@ -89,8 +89,12 @@ internal fun ClassicOption(label: String, selected: Boolean, enabled: Boolean, a
     }
 }
 
-internal fun mediaTime(seconds: Double): String? = seconds.takeIf { it.isFinite() && it > 0 }
-    ?.toLong()?.let(::remainingTime)
+internal fun mediaTime(seconds: Double): String? {
+    val total = seconds.takeIf { it.isFinite() && it > 0 }?.toLong() ?: return null
+    val hours = total / 3600
+    return if (hours > 0) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", hours, total / 60 % 60, total % 60)
+    else String.format(java.util.Locale.ROOT, "%d:%02d", total / 60, total % 60)
+}
 
 private val images = object : LruCache<String, Bitmap>(6 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount

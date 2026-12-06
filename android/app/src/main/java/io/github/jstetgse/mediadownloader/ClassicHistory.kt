@@ -109,14 +109,14 @@ internal fun HistoryPanel(
                 if (selected != null) AnimatedContent(selected, Modifier.weight(if (wide) 6f else 1f),
                     contentKey = { it.id }, transitionSpec = { (fadeIn() + scaleIn(initialScale = .97f)) togetherWith fadeOut() },
                     label = "파일 상세") { row ->
-                    HistoryDetail(row, refresh, model, open, share, if (wide) null else { { selectedId = null } })
+                    HistoryDetail(row, refresh, model, open, share, if (wide) null else { { selectedId = null } }, wide)
                 }
             }
         }
     }
 }
 
-private val unavailable = setOf("파일을 찾을 수 없음", "저장소 접근 권한 없음", "저장 위치 확인 불가", "저장 위치 확인 중")
+internal val UnavailableMedia = setOf("파일을 찾을 수 없음", "저장소 접근 권한 없음", "저장 위치 확인 불가", "저장 위치 확인 중")
 
 @Composable
 private fun HistoryRow(
@@ -125,7 +125,7 @@ private fun HistoryRow(
 ) {
     val file = task.savedUri()?.let { SavedDownload(it, OutputFormat.valueOf(task.format)) }
     val location by produceState("저장 위치 확인 중", task, refresh) { value = model.historyLocation(task) }
-    val available = file?.takeIf { task.state == TaskState.DONE && location !in unavailable }
+    val available = file?.takeIf { task.state == TaskState.DONE && location !in UnavailableMedia }
     val context = LocalContext.current
     val name = task.title ?: task.videoId
     val info = listOfNotNull(task.format, task.quality?.let { "${it}p" },
@@ -133,13 +133,14 @@ private fun HistoryRow(
         when {
             task.state == TaskState.FAILED -> "실패"
             task.state == TaskState.CANCELLED -> "취소"
-            location in unavailable && location != "저장 위치 확인 중" -> location
+            location in UnavailableMedia && location != "저장 위치 확인 중" -> location
             else -> null
         }).joinToString(" · ")
     Row(Modifier.fillMaxWidth().background(if (selected) MaterialTheme.colors.primary.copy(alpha = .13f) else Color.Transparent)
         .clickable(onClick = select).padding(start = 16.dp, top = 9.dp, bottom = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        ClassicThumbnail(Modifier.size(77.dp, 47.dp), available?.uri, audio = task.format == "MP3", refresh = refresh)
+        ClassicThumbnail(Modifier.size(77.dp, 47.dp), available?.uri, if (task.isLocal) null else youtubePreview(task.videoId),
+            audio = task.format == "MP3", refresh = refresh)
         Column(Modifier.weight(1f)) { ClassicTextLine(name, info) }
         HistoryActions(task, available, model, open, share)
     }
@@ -149,16 +150,18 @@ private fun HistoryRow(
 @Composable
 private fun HistoryDetail(
     task: DownloadTask, refresh: Int, model: DownloadViewModel, open: (SavedDownload) -> Unit,
-    share: (SavedDownload) -> Unit, back: (() -> Unit)?,
+    share: (SavedDownload) -> Unit, back: (() -> Unit)?, wide: Boolean,
 ) {
     val location by produceState("저장 위치 확인 중", task, refresh) { value = model.historyLocation(task) }
-    val file = task.savedUri()?.takeIf { task.state == TaskState.DONE && location !in unavailable }
+    val file = task.savedUri()?.takeIf { task.state == TaskState.DONE && location !in UnavailableMedia }
         ?.let { SavedDownload(it, OutputFormat.valueOf(task.format)) }
     val context = LocalContext.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (back != null) item { TextButton(onClick = back) { Text("기록 목록") } }
         item {
-            ClassicThumbnail(Modifier.fillMaxWidth().heightIn(max = 284.dp).aspectRatio(16f / 9f), file?.uri,
+            val previewSize = if (wide) Modifier.fillMaxWidth().height(144.dp) else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            ClassicThumbnail(previewSize, file?.uri,
+                if (task.isLocal) null else youtubePreview(task.videoId),
                 audio = task.format == "MP3", large = true, refresh = refresh, label = "파일 미리보기")
         }
         item {

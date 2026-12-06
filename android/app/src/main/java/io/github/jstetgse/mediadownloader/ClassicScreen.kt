@@ -39,6 +39,7 @@ internal fun ClassicScreen(
     val active = tasks.filter { it.state !in listOf(TaskState.DONE, TaskState.CANCELLED) }
     var destination by rememberSaveable { mutableStateOf(Destination.HOME) }
     var pageRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledShare by rememberSaveable { mutableIntStateOf(0) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val notices = remember { SnackbarHostState() }
@@ -68,7 +69,8 @@ internal fun ClassicScreen(
     BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
     BackHandler(destination == Destination.HOME && drawer.isClosed && pager.currentPage != 0) { downloadHome() }
     LaunchedEffect(state.shareSequence) {
-        if (state.shareSequence > 0) {
+        if (state.shareSequence > 0 && state.shareSequence != handledShare) {
+            handledShare = state.shareSequence
             destination = Destination.HOME
             drawer.close()
             pager.scrollToPage(0)
@@ -91,88 +93,90 @@ internal fun ClassicScreen(
         }
     }
 
-    ModalDrawer(
-        drawerState = drawer,
-        gesturesEnabled = drawer.isOpen,
-        modifier = Modifier.fillMaxSize(),
-        drawerContent = {
-            Column(
-                Modifier.background(ClassicBar).fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.statusBars).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                BrandIcon()
-                Text("Media Downloader", color = Color.White, style = MaterialTheme.typography.h6)
-            }
-            ClassicPreference("대기열", icon = R.drawable.classic_queue) { navigate(Destination.QUEUE) }
-            ClassicPreference("음악 검토", icon = R.drawable.classic_music, enabled = !state.busy) { navigate(Destination.MUSIC) }
-            ClassicPreference("설정", icon = R.drawable.classic_filter) { navigate(Destination.SETTINGS) }
-            ClassicPreference("업데이트", icon = R.drawable.classic_refresh) { navigate(Destination.UPDATE) }
-        },
-    ) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colors.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).imePadding()) {
-            Box(Modifier.fillMaxWidth().background(ClassicStatus).windowInsetsTopHeight(WindowInsets.statusBars))
-            Box(Modifier.weight(1f)) {
-                AnimatedContent(destination, transitionSpec = {
-                    (fadeIn() + slideInHorizontally { it / 14 }) togetherWith fadeOut()
-                }, label = "화면 전환") { route ->
-                    when (route) {
-                        Destination.HOME -> Column(Modifier.fillMaxSize()) {
-                            var search by rememberSaveable { mutableStateOf(false) }
-                            var filter by rememberSaveable { mutableStateOf(false) }
-                            ClassicToolbar("Media Downloader", R.drawable.classic_menu, "메뉴", { scope.launch { drawer.open() } }) {
-                                if (pager.currentPage == 2) {
-                                    ClassicIconButton(R.drawable.classic_search, "기록 검색", { search = !search })
-                                    ClassicIconButton(R.drawable.classic_filter, "기록 필터", { filter = !filter })
-                                } else ClassicIconButton(R.drawable.classic_queue, "대기열", { navigate(Destination.QUEUE) })
-                            }
-                            TabRow(pager.currentPage, backgroundColor = ClassicBar, contentColor = Color.White) {
-                                mainTabs.forEachIndexed { index, tab ->
-                                    Tab(selected = pager.currentPage == index,
-                                        onClick = { focus.clearFocus(); scope.launch { pager.animateScrollToPage(index) } },
-                                        text = { Text(tab.label, maxLines = 1) })
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colors.onBackground) {
+        ModalDrawer(
+            drawerState = drawer,
+            gesturesEnabled = drawer.isOpen,
+            modifier = Modifier.fillMaxSize(),
+            drawerContent = {
+                Column(
+                    Modifier.background(ClassicBar).fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.statusBars).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BrandIcon()
+                    Text("Media Downloader", color = Color.White, style = MaterialTheme.typography.h6)
+                }
+                ClassicPreference("대기열", icon = R.drawable.classic_queue) { navigate(Destination.QUEUE) }
+                ClassicPreference("음악 검토", icon = R.drawable.classic_music, enabled = !state.busy) { navigate(Destination.MUSIC) }
+                ClassicPreference("설정", icon = R.drawable.classic_filter) { navigate(Destination.SETTINGS) }
+                ClassicPreference("업데이트", icon = R.drawable.classic_refresh) { navigate(Destination.UPDATE) }
+            },
+        ) {
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colors.background)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).imePadding()) {
+                Box(Modifier.fillMaxWidth().background(ClassicStatus).windowInsetsTopHeight(WindowInsets.statusBars))
+                Box(Modifier.weight(1f)) {
+                    AnimatedContent(destination, transitionSpec = {
+                        (fadeIn() + slideInHorizontally { it / 14 }) togetherWith fadeOut()
+                    }, label = "화면 전환") { route ->
+                        when (route) {
+                            Destination.HOME -> Column(Modifier.fillMaxSize()) {
+                                var search by rememberSaveable { mutableStateOf(false) }
+                                var filter by rememberSaveable { mutableStateOf(false) }
+                                ClassicToolbar("Media Downloader", R.drawable.classic_menu, "메뉴", { scope.launch { drawer.open() } }) {
+                                    if (pager.currentPage == 2) {
+                                        ClassicIconButton(R.drawable.classic_search, "기록 검색", { search = !search })
+                                        ClassicIconButton(R.drawable.classic_filter, "기록 필터", { filter = !filter })
+                                    } else ClassicIconButton(R.drawable.classic_queue, "대기열", { navigate(Destination.QUEUE) })
                                 }
-                            }
-                            HorizontalPager(state = pager, modifier = Modifier.weight(1f), userScrollEnabled = drawer.isClosed) { page ->
-                                when (page) {
-                                    0 -> key(pageRequest) {
-                                        DownloadHome(state, model, active, tasks, progress, reviews.size, allowNotice,
-                                            { navigate(Destination.QUEUE) }, { scope.launch { pager.animateScrollToPage(2) } }, openFile)
+                                TabRow(pager.currentPage, backgroundColor = ClassicBar, contentColor = Color.White) {
+                                    mainTabs.forEachIndexed { index, tab ->
+                                        Tab(selected = pager.currentPage == index,
+                                            onClick = { focus.clearFocus(); scope.launch { pager.animateScrollToPage(index) } },
+                                            text = { Text(tab.label, maxLines = 1) })
                                     }
-                                    1 -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                                        if (maxWidth >= 700.dp) {
-                                            Row(Modifier.fillMaxSize()) {
-                                                LazyColumn(Modifier.weight(3f).fillMaxHeight(),
-                                                    contentPadding = PaddingValues(16.dp)) {
-                                                    item { ConverterPanel(state, model, allowNotice, pickLocal) }
-                                                }
-                                                Divider(Modifier.fillMaxHeight().width(1.dp))
-                                                LazyColumn(Modifier.weight(2f).fillMaxHeight(),
-                                                    contentPadding = PaddingValues(12.dp)) {
-                                                    item { ClassicSection("변환 대기열") }
-                                                    items(active.filter { it.isLocal }, key = { it.id }) { task ->
-                                                        ClassicTaskRow(task, progress, status?.mode, model, pickTaskFolder)
+                                }
+                                HorizontalPager(state = pager, modifier = Modifier.weight(1f), userScrollEnabled = drawer.isClosed) { page ->
+                                    when (page) {
+                                        0 -> key(pageRequest) {
+                                            DownloadHome(state, model, active, tasks, progress, reviews.size, allowNotice,
+                                                { navigate(Destination.QUEUE) }, { scope.launch { pager.animateScrollToPage(2) } }, openFile)
+                                        }
+                                        1 -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                                            if (maxWidth >= 700.dp) {
+                                                Row(Modifier.fillMaxSize()) {
+                                                    LazyColumn(Modifier.weight(3f).fillMaxHeight(),
+                                                        contentPadding = PaddingValues(16.dp)) {
+                                                        item { ConverterPanel(state, model, allowNotice, pickLocal) }
+                                                    }
+                                                    Divider(Modifier.fillMaxHeight().width(1.dp))
+                                                    LazyColumn(Modifier.weight(2f).fillMaxHeight(),
+                                                        contentPadding = PaddingValues(12.dp)) {
+                                                        item { ClassicSection("변환 대기열") }
+                                                        items(active.filter { it.isLocal }, key = { it.id }) { task ->
+                                                            ClassicTaskRow(task, progress, status?.mode, model, pickTaskFolder)
+                                                        }
                                                     }
                                                 }
+                                            } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                                                item { ConverterPanel(state, model, allowNotice, pickLocal) }
+                                                state.error?.let { error -> item { Text(error, color = MaterialTheme.colors.error) } }
                                             }
-                                        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-                                            item { ConverterPanel(state, model, allowNotice, pickLocal) }
-                                            state.error?.let { error -> item { Text(error, color = MaterialTheme.colors.error) } }
                                         }
+                                        else -> HistoryPanel(tasks, model, openFile, shareFile, search, filter)
                                     }
-                                    else -> HistoryPanel(tasks, model, openFile, shareFile, search, filter)
                                 }
                             }
+                            Destination.QUEUE -> QueueScreen(active, progress, status?.mode, model, allowNotice, pickTaskFolder, ::home, ::downloadHome)
+                            Destination.MUSIC -> MusicExperience(state, reviews, model, pickImage, saveArtist, allowNotice, ::home)
+                            Destination.SETTINGS, Destination.UPDATE ->
+                                SettingsPanel(model, pickFolder, installPermission, route == Destination.UPDATE, ::home)
                         }
-                        Destination.QUEUE -> QueueScreen(active, progress, status?.mode, model, allowNotice, pickTaskFolder, ::home, ::downloadHome)
-                        Destination.MUSIC -> MusicExperience(state, reviews, model, pickImage, saveArtist, allowNotice, ::home)
-                        Destination.SETTINGS, Destination.UPDATE ->
-                            SettingsPanel(model, pickFolder, installPermission, route == Destination.UPDATE, ::home)
                     }
+                    SnackbarHost(notices, Modifier.align(Alignment.BottomCenter))
                 }
-                SnackbarHost(notices, Modifier.align(Alignment.BottomCenter))
             }
         }
     }
@@ -285,7 +289,12 @@ private fun DownloadHome(
                     ClassicThumbnail(Modifier.size(76.dp, 46.dp), remote = if (task.isLocal) null else youtubePreview(task.videoId))
                     Column(Modifier.weight(1f)) {
                         ClassicTextLine(task.title ?: task.videoId, listOfNotNull(task.format, task.quality?.let { "${it}p" }).joinToString(" · "))
-                        detail?.fraction?.let { LinearProgressIndicator(it, Modifier.fillMaxWidth()) }
+                        detail?.let {
+                            it.fraction?.let { fraction -> LinearProgressIndicator(fraction, Modifier.fillMaxWidth()) }
+                            val status = listOfNotNull(it.fraction?.let { fraction -> "${(fraction * 100).toInt()}%" }, it.speed,
+                                it.eta?.let(::remainingTime)).joinToString(" · ")
+                            if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.caption)
+                        }
                     }
                     Text(active.size.toString(), style = MaterialTheme.typography.caption)
                     ClassicIcon(R.drawable.classic_next)
@@ -297,9 +306,17 @@ private fun DownloadHome(
                     TextButton(onClick = history) { Text("더보기") }
                 }
                 recent.forEach { task ->
-                    ClassicPreference(task.title ?: task.videoId, task.format, R.drawable.classic_play) {
-                        task.savedUri()?.let { openFile(SavedDownload(it, OutputFormat.valueOf(task.format))) }
+                    val location by produceState("저장 위치 확인 중", task) { value = model.historyLocation(task) }
+                    val file = task.savedUri()?.takeIf { location !in UnavailableMedia }
+                    Row(Modifier.fillMaxWidth().clickable {
+                        if (file != null) openFile(SavedDownload(file, OutputFormat.valueOf(task.format))) else history()
+                    }.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ClassicThumbnail(Modifier.size(76.dp, 46.dp), file, if (task.isLocal) null else youtubePreview(task.videoId),
+                            audio = task.format == "MP3")
+                        Column(Modifier.weight(1f)) { ClassicTextLine(task.title ?: task.videoId, task.format) }
+                        ClassicIcon(if (file == null) R.drawable.classic_next else R.drawable.classic_play)
                     }
+                    Divider()
                 }
             }
         }

@@ -33,7 +33,9 @@ internal enum class OutputFormat(val extension: String, val mimeType: String) {
     MP4("mp4", "video/mp4"), MP3("mp3", "audio/mpeg")
 }
 
-internal data class TransferProgress(val percent: Float?, val etaSeconds: Long?, val processing: Boolean = false)
+internal data class TransferProgress(
+    val percent: Float?, val etaSeconds: Long?, val processing: Boolean = false, val bytesPerSecond: Long? = null,
+)
 
 internal class DownloadEngine(private val context: Context) {
     private val youtube = YoutubeDL.getInstance()
@@ -153,7 +155,7 @@ internal class DownloadEngine(private val context: Context) {
     ): File {
         val options = mutableListOf(
             "--newline", "--progress", "--continue", "--no-mtime",
-            "--progress-template", "download:md-progress:%(progress._percent_str)s|%(progress.eta)s",
+            "--progress-template", "download:md-progress:%(progress._percent_str)s|%(progress.eta)s|%(progress.speed)s",
             "--print", "after_move:md-result:%(filepath)j",
             "-o", File(work, "result-%(format_id)s.%(ext)s").absolutePath,
         )
@@ -169,10 +171,11 @@ internal class DownloadEngine(private val context: Context) {
         execute(video.url, options) { line ->
             when {
                 line.startsWith("md-progress:") -> {
-                    val values = line.removePrefix("md-progress:").split('|', limit = 2)
+                    val values = line.removePrefix("md-progress:").split('|', limit = 3)
                     val percent = values[0].trim().removeSuffix("%").toFloatOrNull()?.takeIf { it in 0f..100f }
                     val eta = values.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0 }
-                    progress(TransferProgress(percent, eta))
+                    val speed = values.getOrNull(2)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.toLong()
+                    progress(TransferProgress(percent, eta, bytesPerSecond = speed))
                 }
                 line.startsWith("[Merger]") || line.startsWith("[ExtractAudio]") ->
                     progress(TransferProgress(null, null, processing = true))

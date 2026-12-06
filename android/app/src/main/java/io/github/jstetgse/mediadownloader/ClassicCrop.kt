@@ -34,8 +34,8 @@ internal enum class CropEdge { START, END, MOVE, NONE }
 
 internal fun dragCrop(window: CoverWindow, dx: Float, dy: Float, x: CropEdge, y: CropEdge): CoverWindow {
     fun axis(start: Float, end: Float, delta: Float, edge: CropEdge): Pair<Float, Float> = when (edge) {
-        CropEdge.START -> (start + delta).coerceIn(0f, end - .05f) to end
-        CropEdge.END -> start to (end + delta).coerceIn(start + .05f, 1f)
+        CropEdge.START -> (start + delta).coerceIn(0f, (end - .05f).coerceAtLeast(0f)) to end
+        CropEdge.END -> start to (end + delta).coerceIn((start + .05f).coerceAtMost(1f), 1f)
         CropEdge.MOVE -> delta.coerceIn(-start, 1f - end).let { start + it to end + it }
         CropEdge.NONE -> start to end
     }
@@ -48,16 +48,20 @@ internal fun dragCrop(window: CoverWindow, dx: Float, dy: Float, x: CropEdge, y:
 @Composable
 internal fun ClassicCropScreen(id: String, cover: MusicCover, model: DownloadViewModel,
     back: () -> Unit, apply: (CoverWindow) -> Unit) {
-    val bitmap by produceState<Bitmap?>(null, id, cover.original) { value = optional { model.artwork.preview(id, cover.original) } }
+    val preview by produceState<Pair<Boolean, Bitmap?>>(false to null, id, cover.original) {
+        value = true to optional { model.artwork.preview(id, cover.original) }
+    }
+    val bitmap = preview.second
     var values by rememberSaveable(id, cover.original) { mutableStateOf(floatArrayOf(.08f, .08f, .92f, .92f)) }
     var compare by rememberSaveable { mutableStateOf(false) }
     var sliders by rememberSaveable { mutableStateOf(false) }
+    val state by model.state.collectAsState()
     fun window() = CoverWindow(values[0], values[1], values[2], values[3])
     fun update(value: CoverWindow) { values = floatArrayOf(value.left, value.top, value.right, value.bottom) }
 
     Column(Modifier.fillMaxSize().background(Color(0xff151515))) {
         ClassicToolbar("커버 편집", back = back) {
-            TextButton(onClick = { apply(window()) }, enabled = bitmap != null && !model.state.collectAsState().value.busy) {
+            TextButton(onClick = { apply(window()) }, enabled = bitmap != null && !state.busy) {
                 Text("적용", color = Color.White)
             }
         }
@@ -125,7 +129,8 @@ internal fun ClassicCropScreen(id: String, cover: MusicCover, model: DownloadVie
                         drawLine(Color.White, Offset(x, y), Offset(x, y + handle * signY), 3.dp.toPx())
                     }
                 }
-            } else CircularProgressIndicator(color = Color.White)
+            } else if (!preview.first) CircularProgressIndicator(color = Color.White)
+            else Text("원본 이미지를 열 수 없습니다.", color = Color.White)
         }
         if (sliders) Column(Modifier.padding(horizontal = 16.dp)) {
             Text("좌우 범위", color = Color.White)

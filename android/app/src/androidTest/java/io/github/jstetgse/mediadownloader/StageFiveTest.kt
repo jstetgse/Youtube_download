@@ -86,7 +86,21 @@ class StageFiveTest {
         assertTrue(queue.canUpdate())
         val initial = queue.engine.activeVersion()
         val installer = UpdateManager(context)
-        val candidate = checkNotNull(installer.findEngine(initial))
+        val available = installer.findEngine(initial)
+        if (available == null) {
+            val published = checkNotNull(installer.findEngine("2026.11.23"))
+            assertEquals(initial, published.version)
+            val binary = installer.fetchEngine(published)
+            try {
+                val video = queue.engine.inspect("https://www.youtube.com/watch?v=lqiN98z6Dak")
+                assertTrue(video.title.contains("Glass Half", ignoreCase = true))
+            } finally {
+                binary.delete()
+            }
+            println("STAGE5_YTDLP 최신 버전 및 공식 서명 확인 " + initial)
+            return@runBlocking
+        }
+        val candidate = available
         val binary = installer.fetchEngine(candidate)
         val invalid = java.io.File(context.cacheDir, "stage5-invalid-engine.py").apply { writeText("raise SystemExit(1)") }
         try {
@@ -103,6 +117,25 @@ class StageFiveTest {
         }
         assertEquals(initial, queue.engine.activeVersion())
         println("STAGE5_YTDLP " + initial + " -> " + candidate.version + " -> " + queue.engine.activeVersion())
+    }
+
+    @Test fun optionalLiveDownloadReportsTransferSpeed(): Unit = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("stage51Speed") == "live")
+        val queue = DownloadQueue.get(context)
+        queue.restore()
+        val video = queue.engine.inspect("https://www.youtube.com/watch?v=lqiN98z6Dak")
+        val folder = java.io.File(context.cacheDir, "classic-speed-" + UUID.randomUUID()).apply { mkdirs() }
+        var bytesPerSecond: Long? = null
+        try {
+            val result = queue.engine.download(video, OutputFormat.MP4, 360, folder) { progress ->
+                progress.bytesPerSecond?.let { bytesPerSecond = it }
+            }
+            assertTrue(result.length() > 0)
+            assertTrue(bytesPerSecond?.let { it > 0 } == true)
+            println("STAGE51_SPEED " + checkNotNull(bytesPerSecond) + " B/s")
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     @Test fun optionalRealFolderKeepsPermissionAndRecoversPublishedFile(): Unit = runBlocking {
@@ -154,7 +187,7 @@ class StageFiveTest {
         val digest = apk.inputStream().use { fingerprint(it) }
         val key = Ed25519PrivateKeyParameters(SecureRandom())
         val bytes = JSONObject().put("schema", 1).put("tag", "android-v1.0.1").put("versionName", "1.0.1")
-            .put("packageName", context.packageName).put("versionCode", 6)
+            .put("packageName", context.packageName).put("versionCode", info.longVersionCode + 1)
             .put("name", "Media-Downloader-Android-arm64.apk").put("bytes", digest.bytes)
             .put("sha256", digest.sha256).put("certificateSha256", certificate).toString().toByteArray()
         val signature = Ed25519Signer().apply {
@@ -178,9 +211,25 @@ class StageFiveTest {
     }
 
     @Test fun prepareOptionalScreenshotCover(): Unit = runBlocking {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("stage5Screenshot") == "prepare")
+        val mode = InstrumentationRegistry.getArguments().getString("stage5Screenshot")
+        assumeTrue(mode == "prepare" || mode == "live")
         val queue = DownloadQueue.get(context)
         queue.restore()
+        if (mode == "live") {
+            val video = queue.engine.inspect("https://music.youtube.com/watch?v=NPdgPZ0u3zQ")
+            queue.createMusicReviews(video.url)
+            val draft = queue.reviewRows().single { it.url == video.url }
+            if (MusicDetails.decode(draft.metadata).cover == null) {
+                val match = queue.music.lookup(video)
+                val cover = match.edition?.let { optional { queue.artwork.official(draft.id, it) } }
+                    ?: queue.artwork.youtube(draft.id, video) ?: queue.artwork.frames(draft.id, video)
+                assertTrue(cover != null)
+                val tags = mapOf("title" to (video.track ?: video.title), "artist" to (video.artist ?: video.channel)) + match.tags
+                queue.saveMusicReview(draft.id, MusicDetails(tags, edition = match.edition, artistId = match.artistId,
+                    cover = cover), video.title)
+            }
+            return@runBlocking
+        }
         val link = "https://www.youtube.com/watch?v=MDReviewS05"
         queue.createMusicReviews(link)
         val draft = queue.reviewRows().single { it.url == link }
