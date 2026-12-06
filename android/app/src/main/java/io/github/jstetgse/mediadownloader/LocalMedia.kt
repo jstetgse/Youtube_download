@@ -87,7 +87,7 @@ internal data class LocalInfo(
     val audio: MediaTrack?,
     val hdr: HdrDetails,
 ) {
-    val isHdr: Boolean get() = video?.hdr == true || hdr.dynamic.isNotEmpty()
+    val isHdr: Boolean get() = video?.hdr == true || hdr.dynamic.isNotEmpty() || hdr.mastering != null || hdr.light != null
 }
 
 internal data class LocalSelection(val uri: Uri, val name: String, val info: LocalInfo)

@@ -1,4 +1,4 @@
-"""Replace the FFmpeg AAR's ARM64 WebP libraries and supply the Android C++ runtime."""
+"""Supply ARM64 WebP, Main10 x265 and C++ libraries for the FFmpeg AAR."""
 
 import io
 from pathlib import Path
@@ -13,10 +13,10 @@ ARCHIVE = "jni/arm64-v8a/libffmpeg.zip.so"
 WEBP_LIBRARIES = ("sharpyuv", "webp", "webpdecoder", "webpdemux", "webpmux")
 
 
-def main(original, webp, cpp_runtime, readelf, output):
+def main(original, webp, cpp_runtime, x265, readelf, output):
     replacements = {}
     libraries = [webp / f"lib{name}.so" for name in WEBP_LIBRARIES]
-    for path in [*libraries, cpp_runtime]:
+    for path in [*libraries, cpp_runtime, x265]:
         data = path.read_bytes()
         detail = inspect_elf(data)
         if detail:
@@ -25,6 +25,10 @@ def main(original, webp, cpp_runtime, readelf, output):
         if not any("(SONAME)" in line and f"[{path.name}]" in line for line in dynamic.splitlines()):
             raise ValueError(f"Unexpected SONAME for {path.name}")
         replacements["usr/lib/" + path.name] = data
+    symbols = subprocess.check_output([readelf, "--dyn-syms", "--wide", x265], text=True)
+    if not any("FUNC" in line and " UND " not in line and line.endswith(" x265_api_get_215")
+               for line in symbols.splitlines()):
+        raise ValueError("x265 does not export the ABI required by libavcodec (215)")
 
     staged = output.with_suffix(".tmp")
     with ZipFile(original) as sources, ZipFile(staged, "w", ZIP_DEFLATED) as result:
@@ -45,7 +49,7 @@ def main(original, webp, cpp_runtime, readelf, output):
             elif not entry.filename.startswith("jni/") or entry.filename.startswith("jni/arm64-v8a/"):
                 result.writestr(entry, sources.read(entry))
     staged.replace(output)
-    print(f"Prepared {output.name} with 16 KB WebP libraries and Android libc++.")
+    print(f"Prepared {output.name} with 16 KB WebP, Main10 x265 and Android libc++.")
 
 
 if __name__ == "__main__":

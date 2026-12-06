@@ -34,6 +34,7 @@ android {
     packaging.jniLibs.excludes += setOf("**/armeabi-v7a/**", "**/x86/**", "**/x86_64/**")
     packaging.jniLibs.keepDebugSymbols += "**/*.zip.so"
     sourceSets.getByName("main").jniLibs.srcDir(rootProject.file(".toolchain/native/launcher"))
+    sourceSets.getByName("androidTest").assets.srcDir("schemas")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

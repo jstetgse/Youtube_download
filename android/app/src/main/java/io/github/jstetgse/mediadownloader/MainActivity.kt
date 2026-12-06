@@ -49,6 +49,9 @@ import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
     private val model: DownloadViewModel by viewModels()
+    private val localPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(model::selectLocal)
+    }
     private var afterNotificationPermission: (() -> Unit)? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         val action = afterNotificationPermission
@@ -64,7 +67,9 @@ class MainActivity : ComponentActivity() {
             val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFFABC7FF))
             else lightColorScheme(primary = Color(0xFF285AAA))
             MaterialTheme(colorScheme = colors) {
-                DownloadScreen(model, ::openFile, ::withNotificationPermission)
+                DownloadScreen(model, ::openFile, ::withNotificationPermission) {
+                    localPicker.launch(arrayOf("video/*", "audio/*", "application/octet-stream"))
+                }
             }
         }
     }
@@ -113,6 +118,7 @@ private fun DownloadScreen(
     model: DownloadViewModel,
     openFile: (SavedDownload) -> Unit,
     withNotificationPermission: (() -> Unit) -> Unit,
+    pickLocal: () -> Unit,
 ) {
     val state by model.state.collectAsState()
     val tasks by model.tasks.collectAsState()
@@ -131,11 +137,14 @@ private fun DownloadScreen(
             item {
                 Text("Media Downloader", style = MaterialTheme.typography.headlineMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { model.setMode(false) }, enabled = !state.busy && state.batch) { Text("단일 링크") }
-                    OutlinedButton(onClick = { model.setMode(true) }, enabled = !state.busy && !state.batch) { Text("여러 링크") }
+                    OutlinedButton(onClick = { model.setMode(false) }, enabled = !state.busy && (state.batch || state.local)) { Text("단일 링크") }
+                    OutlinedButton(onClick = { model.setMode(true) }, enabled = !state.busy && (!state.batch || state.local)) { Text("여러 링크") }
+                    OutlinedButton(onClick = model::openConverter, enabled = !state.busy && !state.local) { Text("파일 변환") }
                 }
             }
-            if (state.batch) {
+            if (state.local) {
+                item { ConverterPanel(state, model, withNotificationPermission, pickLocal) }
+            } else if (state.batch) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -265,7 +274,9 @@ private fun QueueRow(task: DownloadTask, progress: RunningDownload?, mode: Strin
             val quality = task.quality?.let { " " + it + "p" }.orEmpty()
             val percent = progress?.fraction?.let { " · " + (it * 100).toInt() + "%" }.orEmpty()
             val remaining = progress?.eta?.let { " · " + remainingTime(it) }.orEmpty()
-            Text(task.format + quality + " · " + status + percent + remaining)
+            val speed = progress?.speed?.let { " · " + it }.orEmpty()
+            Text((if (task.isLocal) "변환 · " else "") + task.format + quality + " · " + status + percent + speed + remaining)
+            task.encoderLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (task.state == TaskState.RUNNING) {
                 val fraction = progress?.fraction
                 if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())

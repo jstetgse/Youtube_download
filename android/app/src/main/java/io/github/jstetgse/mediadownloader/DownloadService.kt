@@ -7,8 +7,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
@@ -53,7 +56,7 @@ class DownloadService : Service() {
     override fun onCreate() {
         super.onCreate()
         notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL, "다운로드 진행", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL, "다운로드 및 변환 진행", NotificationManager.IMPORTANCE_LOW),
         )
         scope.launch {
             try {
@@ -65,7 +68,17 @@ class DownloadService : Service() {
                     }
                     if (!timedOut && active == null) {
                         val task = queue.claim()
-                        if (task != null) startTask(task)
+                        if (task != null) {
+                            try {
+                                foreground(task.isLocal, notice("대기열 작업 시작", task.id, task.title))
+                                startTask(task)
+                            } catch (error: RuntimeException) {
+                                queue.finish(task.id, TaskState.INTERRUPTED,
+                                    "Android가 백그라운드 작업 시작을 제한했습니다. 앱에서 재개하세요.")
+                                Log.w(TAG, "포그라운드 서비스 전환 실패", error)
+                                stopSelf()
+                            }
+                        }
                         else if (stopSelfResult(lastHandledStart)) stopForeground(STOP_FOREGROUND_REMOVE)
                     }
                 }
@@ -86,9 +99,22 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         val current = active?.task
-        startForeground(NOTIFICATION_ID, notice("대기열 확인 중", current?.id, current?.title))
+        try {
+            foreground(current?.isLocal ?: (intent?.getBooleanExtra(LOCAL, false) == true),
+                notice("대기열 확인 중", current?.id, current?.title))
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "포그라운드 서비스 시작 제한", error)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         events.trySend(Event.Command(command, startId, intent?.getStringExtra(TASK_ID)))
         return START_NOT_STICKY
+    }
+
+    private fun foreground(local: Boolean, notification: Notification) {
+        val type = if (local && Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+        else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        startForeground(NOTIFICATION_ID, notification, type)
     }
 
     private suspend fun handle(event: Event.Command) {
@@ -117,12 +143,12 @@ class DownloadService : Service() {
     private fun startTask(task: DownloadTask) {
         val current = Active(task)
         active = current
-        report(task, "영상 정보 확인 중", force = true)
+        report(task, if (task.isLocal) "원본 확인 중" else "영상 정보 확인 중", force = true)
         current.job = scope.launch {
             var result = TaskState.INTERRUPTED
             var error: String? = "작업이 중단되었습니다. 대기열 재개를 선택하세요."
             try {
-                download(task)
+                if (task.isLocal) convert(task) else download(task)
                 result = TaskState.DONE
                 error = null
             } catch (_: CancellationException) {
@@ -133,13 +159,13 @@ class DownloadService : Service() {
                     error = "Android의 백그라운드 서비스 시간 제한에 도달했습니다. 대기열을 재개하세요."
                 }
             } catch (exception: Exception) {
-                val offline = exception is NetworkUnavailable || !networkAvailable()
-                result = if (offline) TaskState.INTERRUPTED else TaskState.FAILED
+                val offline = !task.isLocal && (exception is NetworkUnavailable || !networkAvailable())
+                result = if (offline || exception is DeviceTooHot) TaskState.INTERRUPTED else TaskState.FAILED
                 error = when {
                     offline -> "인터넷 연결을 확인한 뒤 대기열을 재개하세요."
-                    exception is InsufficientSpace || exception.message.orEmpty().contains("No space left", true) ->
+                    isStorageFailure(exception) ->
                         DownloadQueue.SPACE_ERROR
-                    else -> exception.message?.trim()?.take(420) ?: "다운로드에 실패했습니다. 재시도하세요."
+                    else -> exception.message?.trim()?.take(420) ?: "작업에 실패했습니다. 재시도하세요."
                 }
                 Log.w(TAG, "다운로드 작업 실패", exception)
             } finally {
@@ -151,6 +177,27 @@ class DownloadService : Service() {
                 }
             }
         }
+    }
+
+    private suspend fun convert(task: DownloadTask) {
+        val format = OutputFormat.valueOf(task.format)
+        val work = queue.storage.prepare(task.id)
+        val ready = File(work, "ready." + format.extension)
+        if (!ready.isFile) {
+            report(task, "읽기 전용 원본을 임시 폴더에 복사 중", force = true)
+            val input = queue.converter.sources.snapshot(Uri.parse(task.url), work)
+            val output = File(work, "local-result." + format.extension)
+            val label = queue.converter.convert(input, output, format, LocalOptions.decode(checkNotNull(task.localOptions))) {
+                scope.launch {
+                    if (active?.task?.id == task.id && !timedOut) {
+                        report(task, it.status, it.fraction, it.eta, speed = it.speed)
+                    }
+                }
+            }
+            queue.setEncoder(task.id, label)
+            stageLocalResult(output, ready)
+        }
+        save(task, ready, task.title ?: "미디어", format)
     }
 
     private suspend fun download(task: DownloadTask) {
@@ -189,22 +236,28 @@ class DownloadService : Service() {
         } else {
             storage.validate(ready, format)
         }
-        report(task.copy(title = title), "파일 검증 및 저장 중", force = true)
-        val receipt = storage.stage(task, ready, format)
-        queue.recordReceipt(task.id, title, receipt)
-        storage.publish(receipt.uri, title, format)
+        save(task, ready, title, format)
     }
 
-    private fun report(task: DownloadTask, status: String, fraction: Float? = null, eta: Long? = null, force: Boolean = false) {
-        queue.report(RunningDownload(task.id, status, fraction, eta))
+    private suspend fun save(task: DownloadTask, ready: File, title: String, format: OutputFormat) {
+        report(task.copy(title = title), "파일 검증 및 저장 중", force = true)
+        val receipt = queue.storage.stage(task, ready, format)
+        queue.recordReceipt(task.id, title, receipt)
+        queue.storage.publish(receipt.uri, title, format)
+    }
+
+    private fun report(task: DownloadTask, status: String, fraction: Float? = null, eta: Long? = null,
+        force: Boolean = false, speed: String? = null) {
+        queue.report(RunningDownload(task.id, status, fraction, eta, speed))
         val now = SystemClock.elapsedRealtime()
         if (force || now - lastNotice >= 1000L) {
             lastNotice = now
-            notifications.notify(NOTIFICATION_ID, notice(status, task.id, task.title, fraction, eta))
+            notifications.notify(NOTIFICATION_ID, notice(status, task.id, task.title, fraction, eta, speed))
         }
     }
 
-    private fun notice(status: String, id: String?, title: String?, fraction: Float? = null, eta: Long? = null): Notification {
+    private fun notice(status: String, id: String?, title: String?, fraction: Float? = null,
+        eta: Long? = null, speed: String? = null): Notification {
         val launch = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -213,7 +266,7 @@ class DownloadService : Service() {
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title ?: "Media Downloader")
-            .setContentText(status + progressText + remaining)
+            .setContentText(status + progressText + (speed?.let { " · " + it } ?: "") + remaining)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(launch)
@@ -258,9 +311,10 @@ class DownloadService : Service() {
         private const val TAG = "MediaDownloader"
         private const val NOTIFICATION_ID = 101
         private const val TASK_ID = "task_id"
+        private const val LOCAL = "local"
 
-        internal fun commandIntent(context: Context, command: QueueCommand, id: String? = null): Intent =
-            Intent(context, DownloadService::class.java).setAction(command.name).putExtra(TASK_ID, id)
+        internal fun commandIntent(context: Context, command: QueueCommand, id: String? = null, local: Boolean = false): Intent =
+            Intent(context, DownloadService::class.java).setAction(command.name).putExtra(TASK_ID, id).putExtra(LOCAL, local)
     }
 }
 

@@ -11,16 +11,18 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 internal data class Registration(val added: Int, val issues: List<String>)
-internal data class RunningDownload(val id: String, val status: String, val fraction: Float?, val eta: Long?)
+internal data class RunningDownload(val id: String, val status: String, val fraction: Float?, val eta: Long?, val speed: String? = null)
 
 internal class DownloadQueue internal constructor(
     context: Context,
-    private val database: QueueDatabase = Room.databaseBuilder(context, QueueDatabase::class.java, "downloads.db").build(),
+    private val database: QueueDatabase = Room.databaseBuilder(context, QueueDatabase::class.java, "downloads.db")
+        .addMigrations(QUEUE_1_TO_2).build(),
 ) {
     private val dao = database.queue()
     private val commands = Mutex()
     val storage = DownloadStorage(context)
     val engine = DownloadEngine(context)
+    val converter = LocalConverter(context, engine)
     val tasks = dao.observeTasks()
     val status = dao.observeStatus()
     private val mutableProgress = MutableStateFlow<RunningDownload?>(null)
@@ -80,6 +82,29 @@ internal class DownloadQueue internal constructor(
         return false
     }
 
+    suspend fun registerLocal(selection: LocalSelection, format: OutputFormat, options: LocalOptions): Registration =
+        commands.withLock {
+            conversionPlan(selection.info, format, options)
+            val uri = selection.uri.toString()
+            val encoded = options.encode()
+            val rows = dao.tasks()
+            if (rows.any { it.url == uri && it.format == format.name && it.localOptions == encoded && isLive(it.state) }) {
+                return@withLock Registration(0, listOf("같은 원본과 설정의 변환 작업이 이미 있습니다."))
+            }
+            if (rows.count { isLive(it.state) } >= 100) {
+                return@withLock Registration(0, listOf("대기 중인 작업은 최대 100개입니다."))
+            }
+            val title = selection.name.substringBeforeLast('.', selection.name)
+            dao.insert(DownloadTask(UUID.randomUUID().toString(), dao.lastPosition() + 1, uri, uri,
+                format.name, null, title, localOptions = encoded))
+            Registration(1, emptyList())
+        }
+
+    suspend fun setEncoder(id: String, encoder: String) = commands.withLock {
+        val row = dao.task(id) ?: return@withLock
+        if (row.state == TaskState.RUNNING) dao.update(row.copy(encoderLabel = encoder))
+    }
+
     suspend fun activate(recoverInterrupted: Boolean) = commands.withLock {
         database.withTransaction {
             if (recoverInterrupted) dao.resumeInterrupted()
@@ -131,7 +156,12 @@ internal class DownloadQueue internal constructor(
         when (action) {
             QueueEdit.RETRY -> {
                 if (isLive(row.state) || row.state == TaskState.DONE) return@withLock "이미 대기 중이거나 완료된 작업입니다."
-                if (hasEquivalent(row.videoId, row.format, row.quality, row.id)) return@withLock "같은 옵션의 작업이나 완료 파일이 있습니다."
+                val duplicate = if (row.isLocal) {
+                    dao.equivalents(row.videoId, row.format, row.quality).any {
+                        it.id != row.id && it.localOptions == row.localOptions && isLive(it.state)
+                    }
+                } else hasEquivalent(row.videoId, row.format, row.quality, row.id)
+                if (duplicate) return@withLock "같은 옵션의 작업이나 완료 파일이 있습니다."
                 if (dao.tasks().count { isLive(it.state) } >= 100) return@withLock "대기 중인 작업은 최대 100개입니다."
                 dao.update(row.copy(state = TaskState.WAITING, error = null, position = dao.lastPosition() + 1))
             }
