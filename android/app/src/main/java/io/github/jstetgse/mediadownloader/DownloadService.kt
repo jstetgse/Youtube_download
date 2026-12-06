@@ -223,7 +223,7 @@ class DownloadService : Service() {
                     ?.forEach { check(it.delete()) { "이전 임시 결과를 정리할 수 없습니다." } }
             }
             val checkedTask = task.copy(title = title)
-            val source = queue.engine.download(info, format, task.quality, work) { update ->
+            val source = queue.engine.download(info, format, task.quality, work, audioKbps = task.audioKbps) { update ->
                 scope.launch {
                     if (active?.task?.id == task.id && !timedOut) {
                         report(
@@ -265,6 +265,14 @@ class DownloadService : Service() {
 
     private suspend fun save(task: DownloadTask, ready: File, title: String, format: OutputFormat) {
         report(task.copy(title = title), "파일 검증 및 저장 중", force = true)
+        if (task.folderUri != null) {
+            val name = safFileName(title, task, format)
+            val receipt = queue.saf.stage(task, ready, format)
+            queue.recordReceipt(task.id, title, receipt, name)
+            val published = queue.saf.publish(task, receipt, name)
+            queue.updatePublishedUri(task.id, published)
+            return
+        }
         val receipt = queue.storage.stage(task, ready, format)
         queue.recordReceipt(task.id, title, receipt)
         queue.storage.publish(receipt.uri, title, format)

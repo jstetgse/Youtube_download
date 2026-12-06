@@ -7,6 +7,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
@@ -42,6 +44,76 @@ internal class DownloadEngine(private val context: Context) {
     private val ffmpeg = File(base, "packages/ffmpeg/usr")
     private val launcher = File(bin, "libqueueexec.so").absolutePath
     private val markerDirectory = File(context.cacheDir, "engine-process")
+    private val bundledEngine = File(base, "yt-dlp/yt-dlp")
+    private val engineDirectory = File(context.filesDir, "yt-dlp-versions")
+    private val enginePrefs = context.getSharedPreferences("yt-dlp-versions", Context.MODE_PRIVATE)
+    private var checkedEngine: String? = null
+
+    fun activeVersion(): String = selectedVersion("active") ?: selectedVersion("previous") ?: "2026.11.23"
+
+    fun lastEngineResult(): String? = enginePrefs.getString("result", null)
+
+    private fun selectedVersion(slot: String): String? = enginePrefs.getString(slot, null)?.takeIf {
+        engineTag.matches(it) && File(engineDirectory, it).isFile
+    }
+
+    private suspend fun activeEngine(): File {
+        val active = enginePrefs.getString("active", null)
+        if (active == null) return bundledEngine
+        val candidate = selectedVersion("active")?.let { File(engineDirectory, it) }
+        if (candidate != null && checkedEngine == active) return candidate
+        try {
+            check(candidate != null && runEngineCommand(candidate, listOf("--version")).trim() == active)
+            checkedEngine = active
+            return candidate
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            restorePreviousEngine()
+            val restored = selectedVersion("active")?.let { File(engineDirectory, it) }
+            if (restored != null) {
+                try {
+                    check(runEngineCommand(restored, listOf("--version")).trim() == restored.name)
+                    checkedEngine = restored.name
+                    return restored
+                } catch (again: Exception) {
+                    if (again is CancellationException) throw again
+                    restorePreviousEngine()
+                }
+            }
+            return bundledEngine
+        }
+    }
+
+    suspend fun activateEngine(candidate: File, version: String) = lock.withLock {
+        check(engineTag.matches(version) && compareVersion(version, activeVersion()) > 0)
+        val previous = selectedVersion("active") ?: selectedVersion("previous")
+        val reported = runEngineCommand(candidate, listOf("--version")).trim()
+        check(reported == version) { "후보 엔진의 실제 버전이 일치하지 않습니다." }
+        val publicFixture = "https://www.youtube.com/watch?v=lqiN98z6Dak"
+        val report = runEngineCommand(candidate, listOf("--skip-download", "--dump-single-json", "--", publicFixture))
+        check(JSONObject(report).optString("id") == "lqiN98z6Dak") { "후보 엔진에서 공개 영상 조회에 실패했습니다." }
+        val directory = engineDirectory
+        val installed = File(directory, version)
+        withContext(Dispatchers.IO) {
+            directory.mkdirs()
+            android.system.Os.rename(candidate.absolutePath, installed.absolutePath)
+            check(enginePrefs.edit().putString("previous", previous).putString("active", version)
+                .putString("result", "yt-dlp " + version + " 검증 및 적용 완료").commit()) { "엔진 정보를 저장하지 못했습니다." }
+            checkedEngine = version
+            directory.listFiles()?.filter { it.name != version && it.name != previous }?.forEach { it.delete() }
+        }
+    }
+
+    suspend fun rollbackEngine() = lock.withLock { restorePreviousEngine() }
+
+    private suspend fun restorePreviousEngine() {
+        val restored = selectedVersion("previous")
+        withContext(Dispatchers.IO) {
+            check(enginePrefs.edit().putString("active", restored).remove("previous")
+                .putString("result", "이전 정상 엔진으로 복원했습니다.").commit())
+        }
+        checkedEngine = null
+    }
 
     suspend fun inspect(url: String): VideoInfo {
         val result = JSONObject(execute(url, listOf("--skip-download", "--dump-single-json")))
@@ -76,6 +148,7 @@ internal class DownloadEngine(private val context: Context) {
         format: OutputFormat,
         quality: Int?,
         work: File,
+        audioKbps: Int? = null,
         progress: (TransferProgress) -> Unit,
     ): File {
         val options = mutableListOf(
@@ -89,7 +162,8 @@ internal class DownloadEngine(private val context: Context) {
                 val height = quality?.let { "[height<=$it]" }.orEmpty()
                 options += listOf("-f", "bv[ext=mp4]$height+ba[ext=m4a]/b[ext=mp4]$height", "--merge-output-format", "mp4")
             }
-            OutputFormat.MP3 -> options += listOf("-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "0")
+            OutputFormat.MP3 -> options += listOf("-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality",
+                audioKbps?.let { it.toString() + "K" } ?: "0")
         }
         val path = AtomicReference<String?>()
         execute(video.url, options) { line ->
@@ -114,14 +188,19 @@ internal class DownloadEngine(private val context: Context) {
         }
     }
 
-    private suspend fun execute(url: String, options: List<String>, onLine: ((String) -> Unit)? = null): String =
-        executeNative(listOf(
-            File(bin, "libpython.so").absolutePath, File(base, "yt-dlp/yt-dlp").absolutePath,
+    private fun engineArgs(engine: File) = listOf(
+            File(bin, "libpython.so").absolutePath, engine.absolutePath,
             "--ignore-config", "--no-cache-dir", "--no-playlist", "--socket-timeout", "15",
             "--retries", "1", "--extractor-retries", "1",
             "--js-runtimes", "quickjs:" + File(bin, "libqjs.so").absolutePath,
             "--ffmpeg-location", File(bin, "libffmpeg.so").absolutePath,
-        ) + options + listOf("--", url), onLine)
+        )
+
+    private suspend fun execute(url: String, options: List<String>, onLine: ((String) -> Unit)? = null): String =
+        lock.withLock { runEngineCommand(activeEngine(), options + listOf("--", url), onLine) }
+
+    private suspend fun runEngineCommand(engine: File, args: List<String>, onLine: ((String) -> Unit)? = null): String =
+        runNativeLocked(engineArgs(engine) + args, onLine)
 
     suspend fun probe(options: List<String>, onLine: ((String) -> Unit)? = null): String =
         executeNative(listOf(File(bin, "libffprobe.so").absolutePath) + options, onLine)
@@ -137,7 +216,9 @@ internal class DownloadEngine(private val context: Context) {
     }
 
     private suspend fun executeNative(args: List<String>, onLine: ((String) -> Unit)?): String =
-        lock.withLock {
+        lock.withLock { runNativeLocked(args, onLine) }
+
+    private suspend fun runNativeLocked(args: List<String>, onLine: ((String) -> Unit)?): String =
             runInterruptible(Dispatchers.IO) {
                 youtube.init(context)
                 FFmpeg.getInstance().init(context)
@@ -159,7 +240,6 @@ internal class DownloadEngine(private val context: Context) {
                     marker.delete()
                 }
             }
-        }
 
     private fun runProcess(builder: ProcessBuilder, marker: File, onLine: ((String) -> Unit)?): String {
         val process = builder.start()

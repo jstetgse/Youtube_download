@@ -20,11 +20,13 @@ internal data class RunningDownload(val id: String, val status: String, val frac
 internal class DownloadQueue internal constructor(
     context: Context,
     private val database: QueueDatabase = Room.databaseBuilder(context, QueueDatabase::class.java, "downloads.db")
-        .addMigrations(QUEUE_1_TO_2, QUEUE_2_TO_3).build(),
+        .addMigrations(QUEUE_1_TO_2, QUEUE_2_TO_3, QUEUE_3_TO_4).build(),
 ) {
     private val dao = database.queue()
     private val commands = Mutex()
     val storage = DownloadStorage(context)
+    val settings = StageSettings(context)
+    val saf = SafStorage(context)
     val engine = DownloadEngine(context)
     val converter = LocalConverter(context, engine)
     private val musicHttp = MusicHttp()
@@ -95,6 +97,7 @@ internal class DownloadQueue internal constructor(
         var count = 0
         val issues = mutableListOf<String>()
         val format = OutputFormat.MP3.name
+        val defaults = settings.value
         for (review in dao.reviews().filter { it.confirmed }) {
             val details = MusicDetails.decode(review.metadata)
             val video = review.url.substringAfter("?v=")
@@ -117,7 +120,8 @@ internal class DownloadQueue internal constructor(
                 }
                 database.withTransaction {
                     dao.insert(DownloadTask(id, dao.lastPosition() + 1, video, review.url, format, null, review.title,
-                        music = details.takeUnless { it.untagged }?.encode()))
+                        music = details.takeUnless { it.untagged }?.encode(), folderUri = defaults.folder,
+                        folderLabel = defaults.folderLabel, audioKbps = defaults.mp3))
                     dao.deleteReview(review.id)
                 }
             } catch (failure: Exception) {
@@ -145,6 +149,8 @@ internal class DownloadQueue internal constructor(
                 return@withLock Registration(0, listOf("한 번에 250줄, 최대 65,536자까지 등록할 수 있습니다."))
             }
             var added = 0
+            val defaults = settings.value
+            val selectedQuality = if (format == OutputFormat.MP4) quality ?: defaults.height else null
             val issues = mutableListOf<String>()
             for ((index, line) in input.lineSequence().withIndex()) {
                 if (line.isBlank()) continue
@@ -154,7 +160,7 @@ internal class DownloadQueue internal constructor(
                     continue
                 }
                 val videoId = url.substringAfter("?v=")
-                if (hasEquivalent(videoId, format.name, quality)) {
+                if (hasEquivalent(videoId, format.name, selectedQuality)) {
                     issues += (index + 1).toString() + "행: 같은 옵션의 작업이나 완료 파일이 있습니다."
                     continue
                 }
@@ -162,7 +168,9 @@ internal class DownloadQueue internal constructor(
                     issues += "대기 중인 작업은 최대 100개입니다."
                     break
                 }
-                dao.insert(DownloadTask(UUID.randomUUID().toString(), dao.lastPosition() + 1, videoId, url, format.name, quality, title))
+                dao.insert(DownloadTask(UUID.randomUUID().toString(), dao.lastPosition() + 1, videoId, url,
+                    format.name, selectedQuality, title, folderUri = defaults.folder, folderLabel = defaults.folderLabel,
+                    audioKbps = defaults.mp3.takeIf { format == OutputFormat.MP3 }))
                 added++
             }
             Registration(added, issues)
@@ -173,7 +181,8 @@ internal class DownloadQueue internal constructor(
             if (row.id == except) continue
             if (isLive(row.state) || row.state == TaskState.TAG_REVIEW ||
                 (row.receiptUri != null && row.state != TaskState.DONE)) return true
-            if (row.state == TaskState.DONE && storage.savedState(row, verify = false) != SavedState.MISSING) return true
+            if (row.state == TaskState.DONE && (if (row.folderUri == null) storage.savedState(row, verify = false) != SavedState.MISSING
+                else try { saf.exists(row) } catch (_: SecurityException) { true })) return true
         }
         return false
     }
@@ -191,8 +200,9 @@ internal class DownloadQueue internal constructor(
                 return@withLock Registration(0, listOf("대기 중인 작업은 최대 100개입니다."))
             }
             val title = selection.name.substringBeforeLast('.', selection.name)
+            val defaults = settings.value
             dao.insert(DownloadTask(UUID.randomUUID().toString(), dao.lastPosition() + 1, uri, uri,
-                format.name, null, title, localOptions = encoded))
+                format.name, null, title, localOptions = encoded, folderUri = defaults.folder, folderLabel = defaults.folderLabel))
             Registration(1, emptyList())
         }
 
@@ -298,22 +308,91 @@ internal class DownloadQueue internal constructor(
                 dao.putStatus(QueueStatus(mode = QueueMode.IDLE.name))
                 return@withTransaction null
             }
-            next.copy(state = TaskState.RUNNING, error = null).also { dao.update(it) }
+            next.copy(state = TaskState.RUNNING, error = null, startedAt = next.startedAt ?: System.currentTimeMillis()).also { dao.update(it) }
         }
     }
 
-    suspend fun recordReceipt(id: String, title: String, receipt: SaveReceipt) = commands.withLock {
+    suspend fun recordReceipt(id: String, title: String, receipt: SaveReceipt, finalName: String? = null) = commands.withLock {
         val row = checkNotNull(dao.task(id))
         check(row.state == TaskState.RUNNING)
         dao.update(row.copy(title = title, receiptUri = receipt.uri.toString(),
-            receiptBytes = receipt.digest.bytes, receiptSha256 = receipt.digest.sha256))
+            receiptBytes = receipt.digest.bytes, receiptSha256 = receipt.digest.sha256, safFinalName = finalName))
+    }
+
+    suspend fun updatePublishedUri(id: String, uri: Uri) = commands.withLock {
+        val row = checkNotNull(dao.task(id))
+        check(row.state == TaskState.RUNNING)
+        dao.update(row.copy(receiptUri = uri.toString()))
+    }
+
+    suspend fun canUpdate() = commands.withLock { dao.active() == null && dao.status()?.mode != QueueMode.ACTIVE.name }
+
+    suspend fun <T> whileQueueIdle(action: suspend () -> T): T = commands.withLock {
+        check(dao.active() == null && dao.status()?.mode != QueueMode.ACTIVE.name) { "작업을 마치거나 대기열을 일시정지한 뒤 다시 시도하세요." }
+        action()
+    }
+
+    suspend fun setFolder(id: String?, choice: StorageChoice) = commands.withLock {
+        if (id == null) {
+            settings.change { it.copy(folder = choice.uri?.toString(), folderLabel = choice.label.takeIf { _ -> choice.uri != null }) }
+            return@withLock
+        }
+        val task = checkNotNull(dao.task(id))
+        val recovery = task.state == TaskState.FAILED && task.error?.contains("저장 폴더") == true
+        check(task.state == TaskState.WAITING && task.startedAt == null || recovery) {
+            "실행 전 작업 또는 저장 폴더 접근에 실패한 작업만 변경할 수 있습니다."
+        }
+        if (recovery && task.receiptUri != null) {
+            check(task.folderUri == choice.uri?.toString()) { "저장 결과 확인을 위해 기존 폴더 접근 권한을 먼저 복원하세요." }
+            settle(task, TaskState.FAILED, null)
+        } else {
+            dao.update(task.copy(folderUri = choice.uri?.toString(), folderLabel = choice.label, error = null))
+        }
+    }
+
+    suspend fun hideHistory(id: String) = commands.withLock {
+        val task = checkNotNull(dao.task(id))
+        check(task.state in listOf(TaskState.DONE, TaskState.FAILED, TaskState.CANCELLED))
+        dao.update(task.copy(historyHidden = true))
+    }
+
+    suspend fun deleteHistoryFile(id: String) = commands.withLock {
+        val task = checkNotNull(dao.task(id))
+        check(task.savedUri() != null)
+        val deleted = if (task.folderUri == null) storage.deleteSaved(task) else saf.delete(task)
+        check(deleted) { "파일을 삭제할 수 없습니다." }
+        dao.update(task.copy(receiptUri = null, receiptBytes = null, receiptSha256 = null))
+    }
+
+    suspend fun fileState(task: DownloadTask): String = try {
+        if (task.receiptUri == null) "파일을 찾을 수 없음"
+        else if (task.folderUri != null) {
+            if (saf.exists(task)) saf.location(task) ?: "파일을 찾을 수 없음" else "파일을 찾을 수 없음"
+        } else storage.savedLocation(task) ?: "파일을 찾을 수 없음"
+    } catch (_: SecurityException) {
+        "저장소 접근 권한 없음"
+    } catch (_: Exception) {
+        "저장 위치 확인 불가"
+    }
+
+    suspend fun usage(): StorageUsage = commands.withLock {
+        val rows = dao.tasks()
+        val active = rows.filter { it.state !in listOf(TaskState.DONE, TaskState.CANCELLED, TaskState.TAG_REVIEW) }
+        val pending = rows.filter { it.state == TaskState.TAG_REVIEW }
+        StorageUsage(active.sumOf { storage.workBytes(it.id) }, music.cacheBytes(),
+            dao.reviews().sumOf { artwork.reviewSize(it.id) }, pending.sumOf { storage.workBytes(it.id) })
+    }
+
+    suspend fun clearCaches() = commands.withLock {
+        music.clearCache()
+        for (row in dao.tasks().filter { it.state == TaskState.DONE || it.state == TaskState.CANCELLED }) storage.cleanWork(row.id)
     }
 
     suspend fun finish(id: String, outcome: String, error: String? = null) = commands.withLock {
         val row = dao.task(id) ?: return@withLock
         if (row.state != TaskState.RUNNING) return@withLock
         val result = when {
-            outcome == TaskState.DONE -> row.copy(state = TaskState.DONE)
+            outcome == TaskState.DONE -> row.copy(state = TaskState.DONE, completedAt = System.currentTimeMillis())
             outcome == TaskState.CANCELLED && row.musicOriginalBytes != null ->
                 resolve(row, TaskState.TAG_REVIEW, "음악 처리를 취소했습니다. 원본 MP3가 보존되었습니다.")
             else -> resolve(row, outcome, error)
@@ -339,8 +418,19 @@ internal class DownloadQueue internal constructor(
 
     private suspend fun resolve(row: DownloadTask, outcome: String, error: String?): DownloadTask {
         return try {
+            if (row.folderUri != null) {
+                val (status, uri) = saf.recover(row)
+                if (status == SavedState.VERIFIED) return row.copy(state = TaskState.DONE, error = null,
+                    receiptUri = uri.toString(), completedAt = row.completedAt ?: System.currentTimeMillis())
+                if (status == SavedState.CHANGED) return row.copy(state = TaskState.FAILED,
+                    error = "저장 폴더의 게시 파일이 변경되었습니다. 원본 MP3 또는 변환 파일을 보존했습니다.")
+                saf.clearPending(row)
+                return row.copy(state = outcome, error = error, receiptUri = null, receiptBytes = null,
+                    receiptSha256 = null, safFinalName = null)
+            }
             when (storage.savedState(row, verify = true)) {
-                SavedState.VERIFIED -> return row.copy(state = TaskState.DONE, error = null)
+                SavedState.VERIFIED -> return row.copy(state = TaskState.DONE, error = null,
+                    completedAt = row.completedAt ?: System.currentTimeMillis())
                 SavedState.CHANGED -> return row.copy(
                     state = TaskState.INTERRUPTED,
                     error = "게시된 파일의 내용이 달라 복구를 중단했습니다.",
@@ -350,6 +440,8 @@ internal class DownloadQueue internal constructor(
             row.copy(state = outcome, error = error, receiptUri = null, receiptBytes = null, receiptSha256 = null)
         } catch (exception: Exception) {
             if (exception is kotlinx.coroutines.CancellationException) throw exception
+            if (exception is StoragePermissionLost || exception is SecurityException)
+                return row.copy(state = TaskState.FAILED, error = StoragePermissionLost().message)
             row.copy(state = TaskState.INTERRUPTED, error = "이전 저장 결과를 확인하지 못했습니다.")
         }
     }

@@ -51,6 +51,22 @@ internal class DownloadStorage(private val context: Context) {
         workDirectory(id).deleteRecursively()
     }
 
+    suspend fun workBytes(id: String): Long = withContext(Dispatchers.IO) {
+        workDirectory(id).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    suspend fun deleteSaved(task: DownloadTask): Boolean = withContext(Dispatchers.IO) {
+        val uri = task.savedUri() ?: return@withContext false
+        resolver.delete(uri, null, null) == 1
+    }
+
+    suspend fun savedLocation(task: DownloadTask): String? = withContext(Dispatchers.IO) {
+        val uri = task.savedUri() ?: return@withContext null
+        resolver.query(uri, arrayOf(MediaColumns.RELATIVE_PATH, MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0).orEmpty() + it.getString(1).orEmpty() else null
+        }
+    }
+
     suspend fun cleanStartup(keepWork: Set<String>) = withContext(Dispatchers.IO) {
         ownedPending().forEach { (uri, _) -> resolver.delete(uri, null, null) }
         File(context.cacheDir, "verification-jobs").deleteRecursively()

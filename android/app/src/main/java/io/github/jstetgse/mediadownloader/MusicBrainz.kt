@@ -131,6 +131,8 @@ internal class MusicHttp {
 internal class MusicBrainzClient(val http: MusicHttp) {
     private val gate = Mutex()
     private val cache = LinkedHashMap<String, Pair<Long, JSONObject>>()
+    suspend fun cacheBytes(): Long = gate.withLock { cache.values.sumOf { it.second.toString().toByteArray().size.toLong() } }
+    suspend fun clearCache() = gate.withLock { cache.clear() }
     private var nextRequest = 0L
 
     suspend fun request(entity: String, vararg arguments: Pair<String, String>): JSONObject = gate.withLock {

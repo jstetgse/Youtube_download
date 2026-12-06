@@ -11,16 +11,21 @@ plugins {
 
 android {
     namespace = "io.github.jstetgse.mediadownloader"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "io.github.jstetgse.mediadownloader"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.0.0-alpha04"
+        versionCode = 5
+        versionName = "1.0.0-alpha05"
         ndk.abiFilters += "arm64-v8a"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val updatePublicKey = providers.gradleProperty("androidUpdatePublicKey").orElse("").get()
+        require(updatePublicKey.isEmpty() || Regex("[A-Za-z0-9+/]{43}=").matches(updatePublicKey))
+        resValue("string", "android_update_public_key", updatePublicKey)
     }
 
     buildTypes {
@@ -30,6 +35,7 @@ android {
     }
 
     buildFeatures.compose = true
+    buildFeatures.resValues = true
     packaging.jniLibs.useLegacyPackaging = true
     packaging.jniLibs.excludes += setOf("**/armeabi-v7a/**", "**/x86/**", "**/x86_64/**")
     packaging.jniLibs.keepDebugSymbols += "**/*.zip.so"
@@ -74,13 +80,20 @@ val bundleYtDlp = tasks.register<BundleYtDlp>("bundleYtDlp") {
 extensions.configure<ApplicationAndroidComponentsExtension> {
     onVariants { variant ->
         variant.sources.res?.addGeneratedSourceDirectory(bundleYtDlp, BundleYtDlp::resources)
+        if (variant.buildType == "debug" && providers.gradleProperty("stage5UpdateFixture").orNull == "true") {
+            variant.outputs.forEach {
+                it.versionCode.set(6)
+                it.versionName.set("1.0.1")
+            }
+        }
     }
 }
 
 dependencies {
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
-    implementation("androidx.compose.material3:material3:1.4.0")
+    implementation("androidx.compose.material:material:1.13.1")
+    implementation("org.bouncycastle:bcpg-jdk18on:1.84")
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")

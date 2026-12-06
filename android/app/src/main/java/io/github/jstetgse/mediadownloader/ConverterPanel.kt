@@ -4,14 +4,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
+import androidx.compose.material.Button
+import androidx.compose.material.Checkbox
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.LinearProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,7 +27,7 @@ internal fun ConverterPanel(
 ) {
     val options = state.localOptions
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("로컬 파일 변환", style = MaterialTheme.typography.titleMedium)
+        Text("로컬 파일 변환", style = MaterialTheme.typography.subtitle1)
         Button(onClick = pickLocal, enabled = !state.busy) { Text("미디어 파일 선택") }
         if (state.inspecting) {
             Text("원본을 읽고 분석 중")
@@ -38,7 +37,7 @@ internal fun ConverterPanel(
         val selection = state.localSource ?: return@Column
         val info = selection.info
         val video = info.video
-        Text(selection.name, style = MaterialTheme.typography.titleMedium)
+        Text(selection.name, style = MaterialTheme.typography.subtitle1)
         if (video != null) {
             val orientation = if (video.rotation != 0) " · 회전 " + video.rotation + "°" else ""
             val size = video.width.toString() + " × " + video.height
@@ -101,7 +100,7 @@ internal fun ConverterPanel(
         val unavailable = remember(info, state.localFormat, options) {
             runCatching { conversionPlan(info, state.localFormat, options) }.exceptionOrNull()?.message
         }
-        unavailable?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        unavailable?.let { Text(it, color = MaterialTheme.colors.error) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { allowNotice { model.registerConversion(start = true) } },
                 enabled = !state.busy && unavailable == null) { Text("변환 시작") }

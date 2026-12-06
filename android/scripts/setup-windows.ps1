@@ -47,8 +47,11 @@ if (-not (Test-Path -LiteralPath $sdkManager)) {
 }
 
 $licenseAnswers = 1..30 | ForEach-Object { 'y' }
-$licenseAnswers | & $sdkManager "--sdk_root=$sdk" 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'ndk;28.2.13676358' 'cmake;3.22.1'
+$packageFile = Join-Path $toolRoot 'sdk-packages.txt'
+@('platforms;android-37.1', 'build-tools;36.0.0', 'platform-tools', 'ndk;28.2.13676358', 'cmake;3.22.1') |
+    Set-Content -LiteralPath $packageFile -Encoding ascii
+$licenseAnswers | & $sdkManager "--sdk_root=$sdk" "--package_file=$packageFile"
 if ($LASTEXITCODE -ne 0) { throw 'Android SDK package setup failed.' }
-foreach ($file in @('platforms/android-36/android.jar', 'build-tools/36.0.0/apksigner.bat', 'platform-tools/adb.exe')) {
+foreach ($file in @('platforms/android-37.1/android.jar', 'build-tools/36.0.0/apksigner.bat', 'platform-tools/adb.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $sdk $file))) { throw "SDK package file missing: $file" }
 }

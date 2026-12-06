@@ -45,6 +45,13 @@ internal data class DownloadTask(
     val music: String? = null,
     val originalOnly: Boolean? = null,
     val musicOriginalBytes: Long? = null,
+    val folderUri: String? = null,
+    val folderLabel: String? = null,
+    val startedAt: Long? = null,
+    val completedAt: Long? = null,
+    val historyHidden: Boolean? = null,
+    val audioKbps: Int? = null,
+    val safFinalName: String? = null,
 ) {
     val isLocal: Boolean get() = localOptions != null
 }
@@ -122,9 +129,19 @@ internal interface QueueDao {
     suspend fun deleteReview(id: String)
 }
 
-@Database(entities = [DownloadTask::class, QueueStatus::class, MusicReview::class], version = 3, exportSchema = true)
+@Database(entities = [DownloadTask::class, QueueStatus::class, MusicReview::class], version = 4, exportSchema = true)
 internal abstract class QueueDatabase : RoomDatabase() {
     abstract fun queue(): QueueDao
+}
+
+internal val QUEUE_3_TO_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        for (column in listOf("folderUri TEXT", "folderLabel TEXT", "startedAt INTEGER", "completedAt INTEGER",
+            "historyHidden INTEGER", "audioKbps INTEGER", "safFinalName TEXT")) {
+            db.execSQL("ALTER TABLE DownloadTask ADD COLUMN " + column)
+        }
+        db.execSQL("UPDATE DownloadTask SET startedAt = 0")
+    }
 }
 
 internal val QUEUE_2_TO_3 = object : Migration(2, 3) {

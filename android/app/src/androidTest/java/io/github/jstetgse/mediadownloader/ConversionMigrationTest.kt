@@ -21,6 +21,7 @@ import java.util.UUID
 class ConversionMigrationTest {
     @Test fun migratesVersionOneAndQueuesLocalAfterExistingDownload() = migrate(1)
     @Test fun migratesVersionTwoAndPreservesConversionReceipt() = migrate(2)
+    @Test fun migratesVersionThreeAndPreservesMusicReview() = migrate(3)
 
     private fun migrate(version: Int): Unit = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -61,16 +62,20 @@ class ConversionMigrationTest {
                     arrayOf(doneId))
                 db.execSQL("INSERT INTO DownloadTask (id,position,videoId,url,format,state) " +
                     "VALUES (?,2,'NPdgPZ0u3zQ','https://youtu.be/NPdgPZ0u3zQ','MP3','waiting')", arrayOf(waitingId))
-                if (version == 2) db.execSQL("UPDATE DownloadTask SET localOptions = 'original', encoderLabel = '스트림 복사' WHERE id = ?", arrayOf(doneId))
+                if (version >= 2) db.execSQL("UPDATE DownloadTask SET localOptions = 'original', encoderLabel = '스트림 복사' WHERE id = ?", arrayOf(doneId))
+                if (version == 3) db.execSQL("INSERT INTO MusicReview VALUES ('legacy-review','https://youtu.be/NPdgPZ0u3zQ',1,'검토',NULL,0)")
             }
-            val db = Room.databaseBuilder(context, QueueDatabase::class.java, name).addMigrations(QUEUE_1_TO_2, QUEUE_2_TO_3).build()
+            val db = Room.databaseBuilder(context, QueueDatabase::class.java, name).addMigrations(QUEUE_1_TO_2, QUEUE_2_TO_3, QUEUE_3_TO_4).build()
             try {
                 val queue = DownloadQueue(context, db)
                 val old = queue.tasks.first()
                 assertEquals(listOf(doneId, waitingId), old.map { it.id })
                 assertEquals("old-hash", old.first().receiptSha256)
-                assertEquals(if (version == 2) "original" else null, old.first().localOptions)
+                assertEquals(if (version >= 2) "original" else null, old.first().localOptions)
                 assertNull(old.first().music)
+                assertNull(old.first().folderUri)
+                assertEquals(0L, old.first().startedAt)
+                if (version == 3) assertEquals("검토", queue.reviewRows().single().title)
                 assertEquals(QueueMode.PAUSED.name, queue.status.first()?.mode)
                 val track = MediaTrack(0, "h264", 320, 180, 1.0, 24.0, 400000, 0.0, 2.0, 0,
                     "yuv420p", 8, "", "", "", "tv")

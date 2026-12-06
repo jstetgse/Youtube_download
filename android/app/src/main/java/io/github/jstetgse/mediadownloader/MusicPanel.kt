@@ -11,20 +11,19 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Button
+import androidx.compose.material.Card
+import androidx.compose.material.Checkbox
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.ExperimentalMaterialApi
+import androidx.compose.material.LinearProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.RangeSlider
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,9 +69,9 @@ internal fun MusicReviewPanel(
     val enabled = !state.busy
     var pickTrack by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("음악 정보 검토", style = MaterialTheme.typography.titleLarge)
+        Text("음악 정보 검토", style = MaterialTheme.typography.h6)
         Text(confirmed.toString() + " / " + reviews.size + "곡 확정 · 초안 " + Formatter.formatFileSize(context, totalBytes))
-        Text("검색 시 곡명, 아티스트와 재생 시간을 MusicBrainz로 보냅니다.", style = MaterialTheme.typography.bodySmall)
+        Text("검색 시 곡명, 아티스트와 재생 시간을 MusicBrainz로 보냅니다.", style = MaterialTheme.typography.caption)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = model::closeMusicReviews) { Text("검토 닫기") }
             if (state.inspecting) TextButton(onClick = model::cancelInspection) { Text("검색 취소") }
@@ -113,7 +112,7 @@ private fun MusicEditor(state: DownloadScreenState, review: MusicReview, model: 
             if (details.untagged) "확정 · 태그 없이 저장" else "확정 완료"
         } else "검토 필요")
         state.musicResult?.status?.let { Text(it) }
-        Text("이 초안 " + Formatter.formatFileSize(context, state.musicBytes), style = MaterialTheme.typography.bodySmall)
+        Text("이 초안 " + Formatter.formatFileSize(context, state.musicBytes), style = MaterialTheme.typography.caption)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { model.searchMusic(review.id) }, enabled = enabled && !review.confirmed) { Text("음악 검색") }
             OutlinedButton(onClick = { chooseEdition = true },
@@ -155,7 +154,7 @@ private fun MusicEditor(state: DownloadScreenState, review: MusicReview, model: 
 private fun MusicCoverEditor(id: String, details: MusicDetails, enabled: Boolean, model: DownloadViewModel, chooseImage: () -> Unit) {
     var manual by remember(id, details.cover?.original) { mutableStateOf(false) }
     var original by remember(id) { mutableStateOf(false) }
-    Text("앨범 커버", style = MaterialTheme.typography.titleMedium)
+    Text("앨범 커버", style = MaterialTheme.typography.subtitle1)
     details.cover?.let { cover ->
         val key = if (original) cover.original else cover.output
         val bitmap by produceState<Bitmap?>(null, id, key) { value = optional { model.artwork.preview(id, key) } }
@@ -198,7 +197,7 @@ private fun MusicCoverEditor(id: String, details: MusicDetails, enabled: Boolean
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterialApi::class)
 @Composable
 private fun ManualCoverDialog(id: String, cover: MusicCover, model: DownloadViewModel, close: () -> Unit,
     apply: (CoverWindow) -> Unit) {
@@ -211,7 +210,7 @@ private fun ManualCoverDialog(id: String, cover: MusicCover, model: DownloadView
         Column {
             bitmap?.let { image ->
                 val ratio = image.width.toFloat() / image.height
-                val color = MaterialTheme.colorScheme.primary
+                val color = MaterialTheme.colors.primary
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().aspectRatio(ratio)) {
                     Image(image.asImageBitmap(), "크롭 원본", Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
                     Canvas(Modifier.matchParentSize()) {

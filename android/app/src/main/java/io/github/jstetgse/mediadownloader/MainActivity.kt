@@ -11,8 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,20 +22,30 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Button
+import androidx.compose.material.Card
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.LinearProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Scaffold
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.material.SnackbarHost
+import androidx.compose.material.SnackbarHostState
+import androidx.compose.material.Surface
+import androidx.compose.material.TopAppBar
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,7 +53,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
@@ -58,6 +67,15 @@ class MainActivity : ComponentActivity() {
     private val artistDestination = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(model::exportMusicArtist)
     }
+    private val defaultDestination = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let { model.saveFolder(null, it) }
+    }
+    private val taskDestination = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val id = pendingFolderTask
+        pendingFolderTask = null
+        if (uri != null && id != null) model.saveFolder(id, uri)
+    }
+    private var pendingFolderTask: String? = null
     private var afterNotificationPermission: (() -> Unit)? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         val action = afterNotificationPermission
@@ -67,18 +85,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingFolderTask = savedInstanceState?.getString("folderTask")
         enableEdgeToEdge()
         if (savedInstanceState == null) handleShare(intent)
         setContent {
-            val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFFABC7FF))
-            else lightColorScheme(primary = Color(0xFF285AAA))
-            MaterialTheme(colorScheme = colors) {
-                DownloadScreen(model, ::openFile, ::withNotificationPermission,
+            val settings by model.settings.collectAsState()
+            MediaTheme(settings.theme) {
+                DownloadScreen(model, ::openFile, ::shareFile, ::withNotificationPermission,
                     { localPicker.launch(arrayOf("video/*", "audio/*", "application/octet-stream")) },
                     { imagePicker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) },
-                    { artistDestination.launch(null) })
+                    { artistDestination.launch(null) },
+                    { defaultDestination.launch(null) },
+                    { id -> pendingFolderTask = id; taskDestination.launch(null) },
+                    { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + packageName))) })
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("folderTask", pendingFolderTask)
+        super.onSaveInstanceState(outState)
     }
 
     private fun withNotificationPermission(action: () -> Unit) {
@@ -118,16 +145,29 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "파일에 접근할 수 없습니다.", Toast.LENGTH_LONG).show()
         }
     }
+
+    private fun shareFile(file: SavedDownload) {
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = file.format.mimeType
+            putExtra(Intent.EXTRA_STREAM, file.uri)
+            clipData = android.content.ClipData.newRawUri("Media Downloader", file.uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }, "파일 공유"))
+    }
 }
 
 @Composable
 private fun DownloadScreen(
     model: DownloadViewModel,
     openFile: (SavedDownload) -> Unit,
+    shareFile: (SavedDownload) -> Unit,
     withNotificationPermission: (() -> Unit) -> Unit,
     pickLocal: () -> Unit,
     pickImage: () -> Unit,
     saveArtist: () -> Unit,
+    pickFolder: () -> Unit,
+    pickTaskFolder: (String) -> Unit,
+    installPermission: () -> Unit,
 ) {
     val state by model.state.collectAsState()
     val tasks by model.tasks.collectAsState()
@@ -137,24 +177,47 @@ private fun DownloadScreen(
     var confirmCancelAll by remember { mutableStateOf(false) }
     val running = tasks.firstOrNull { it.state == TaskState.RUNNING }
     val queued = tasks.any { it.state == TaskState.WAITING || it.state == TaskState.INTERRUPTED }
+    val visibleTasks = tasks.filter { it.state !in listOf(TaskState.DONE, TaskState.CANCELLED) }
+    val notifications = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) { state.message?.let { notifications.showSnackbar(it) } }
 
-    Scaffold { insets ->
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colors.background) {
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+            val wide = maxWidth >= 600.dp
+            Scaffold(
+                modifier = Modifier.imePadding(),
+                backgroundColor = MaterialTheme.colors.background,
+                topBar = {
+                    TopAppBar(title = { Text("Media Downloader") },
+                        navigationIcon = { BrandIcon(Modifier.padding(start = 14.dp)) },
+                        backgroundColor = MaterialTheme.colors.surface, elevation = 4.dp,
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)))
+                },
+                bottomBar = { if (!wide) AppNavigation(state.tab, false, model::tab) },
+                snackbarHost = { SnackbarHost(notifications) },
+            ) { insets ->
+                Row(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+                    if (wide) AppNavigation(state.tab, true, model::tab)
+                    when (state.tab) {
+                        AppTab.HISTORY -> HistoryPanel(tasks, model, openFile, shareFile)
+                        AppTab.SETTINGS -> SettingsPanel(model, pickFolder, installPermission)
+                        else -> {
         LazyColumn(
-            Modifier.fillMaxSize().padding(insets).padding(horizontal = 20.dp),
+            Modifier.fillMaxSize().padding(horizontal = 16.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 20.dp),
         ) {
-            item {
-                Text("Media Downloader", style = MaterialTheme.typography.headlineMedium)
+            if (state.tab == AppTab.DOWNLOAD && !state.musicOpen) item {
+                Text("다운로드", style = MaterialTheme.typography.h5)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { model.setMode(false) }, enabled = !state.busy && (state.batch || state.local)) { Text("단일 링크") }
                     OutlinedButton(onClick = { model.setMode(true) }, enabled = !state.busy && (!state.batch || state.local)) { Text("여러 링크") }
-                    OutlinedButton(onClick = model::openConverter, enabled = !state.busy && !state.local) { Text("파일 변환") }
                 }
             }
-            if (state.musicOpen) {
+            if (state.musicOpen && state.tab == AppTab.DOWNLOAD) {
                 item { MusicReviewPanel(state, reviews, model, pickImage, saveArtist, withNotificationPermission) }
-            } else if (state.local) {
+            } else if (state.tab == AppTab.CONVERT) {
                 item { ConverterPanel(state, model, withNotificationPermission, pickLocal) }
             } else if (state.batch) {
                 item {
@@ -163,7 +226,7 @@ private fun DownloadScreen(
                             value = state.batchInput, onValueChange = model::setBatchInput, enabled = !state.busy,
                             modifier = Modifier.fillMaxWidth(), label = { Text("한 줄에 링크 하나씩 입력") }, minLines = 3,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutputFormat.entries.forEach { format ->
                                 OutlinedButton(
                                     onClick = { model.setBatchFormat(format) },
@@ -183,15 +246,14 @@ private fun DownloadScreen(
                     MusicToggle(state, model, reviews.size)
                 }
             }
-            state.message?.let { item { Text(it) } }
-            state.error?.let { item { SelectionContainer { Text(it, color = MaterialTheme.colorScheme.error) } } }
+            state.error?.let { item { SelectionContainer { Text(it, color = MaterialTheme.colors.error) } } }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("다운로드 대기열", style = MaterialTheme.typography.titleLarge)
+                    Text("다운로드 대기열", style = MaterialTheme.typography.h6)
                     if (mode?.mode == QueueMode.PAUSE_AFTER_CURRENT.name) {
                         Text("일시정지 예약 · 현재 작업이 끝나면 정지합니다.")
                     } else if (mode?.mode == QueueMode.PAUSED.name && queued) Text("일시정지")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (mode?.mode == QueueMode.ACTIVE.name) {
                             OutlinedButton(onClick = { model.command(QueueCommand.PAUSE) }) { Text("대기열 일시정지") }
                         } else {
@@ -209,11 +271,16 @@ private fun DownloadScreen(
                             Text("현재 작업 취소")
                         }
                     }
-                    if (tasks.isEmpty()) Text("등록된 작업이 없습니다.")
+                    if (visibleTasks.isEmpty()) Text("대기열이 비어 있습니다.", style = MaterialTheme.typography.body2)
                 }
             }
-            items(tasks, key = { it.id }) { task ->
-                QueueRow(task, progress?.takeIf { it.id == task.id }, mode?.mode, model, openFile)
+            items(visibleTasks, key = { it.id }) { task ->
+                QueueRow(task, progress?.takeIf { it.id == task.id }, mode?.mode, model, openFile, pickTaskFolder)
+            }
+        }
+                        }
+                    }
+                }
             }
         }
     }
@@ -252,14 +319,14 @@ private fun SingleLink(
         state.info?.let { video ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(video.title, style = MaterialTheme.typography.titleLarge)
+                    Text(video.title, style = MaterialTheme.typography.h6)
                     if (video.channel.isNotBlank()) Text(video.channel)
                     if (video.qualities.isNotEmpty()) {
                         QualitySelector(video.qualities, state.quality, !state.busy, model::setQuality)
                     }
                     OutputFormat.entries.forEach { format ->
                         val enabled = !state.busy && if (format == OutputFormat.MP4) state.quality != null else video.hasAudio
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
                                 withNotificationPermission { model.download(format, start = true) }
                             }, enabled = enabled) { Text(format.name + " 저장") }
@@ -275,10 +342,11 @@ private fun SingleLink(
 }
 
 @Composable
-private fun QueueRow(task: DownloadTask, progress: RunningDownload?, mode: String?, model: DownloadViewModel, openFile: (SavedDownload) -> Unit) {
+private fun QueueRow(task: DownloadTask, progress: RunningDownload?, mode: String?, model: DownloadViewModel,
+    openFile: (SavedDownload) -> Unit, pickFolder: (String) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(task.title ?: task.videoId, style = MaterialTheme.typography.titleMedium)
+            Text(task.title ?: task.videoId, style = MaterialTheme.typography.subtitle1)
             val status = when (task.state) {
                 TaskState.WAITING -> if (mode == QueueMode.ACTIVE.name) "대기 중" else "일시정지"
                 TaskState.RUNNING -> progress?.status ?: "처리 중"
@@ -293,17 +361,22 @@ private fun QueueRow(task: DownloadTask, progress: RunningDownload?, mode: Strin
             val remaining = progress?.eta?.let { " · " + remainingTime(it) }.orEmpty()
             val speed = progress?.speed?.let { " · " + it }.orEmpty()
             Text((if (task.isLocal) "변환 · " else "") + task.format + quality + " · " + status + percent + speed + remaining)
-            task.encoderLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            task.encoderLabel?.let { Text(it, style = MaterialTheme.typography.caption) }
             if (task.state == TaskState.RUNNING) {
                 val fraction = progress?.fraction
                 if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(progress = fraction, modifier = Modifier.fillMaxWidth())
             }
             task.error?.let { SelectionContainer { Text(it) } }
+            Text(task.folderLabel ?: "다운로드 / Media Downloader", style = MaterialTheme.typography.caption)
+            if ((task.state == TaskState.WAITING && task.startedAt == null) ||
+                (task.state == TaskState.FAILED && task.error?.contains("저장 폴더") == true)) {
+                TextButton(onClick = { pickFolder(task.id) }) { Text("저장 위치 변경") }
+            }
             if (task.state == TaskState.TAG_REVIEW) {
                 PendingMusicActions(task, model)
             }
-            Row {
+            FlowRow {
                 task.savedUri()?.let { uri ->
                     TextButton(onClick = { openFile(SavedDownload(uri, OutputFormat.valueOf(task.format))) }) { Text("파일 열기") }
                 }

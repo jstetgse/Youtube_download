@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 internal data class SavedDownload(val uri: Uri, val format: OutputFormat)
 
 internal data class DownloadScreenState(
+    val tab: AppTab = AppTab.DOWNLOAD,
     val input: String = "",
     val batchInput: String = "",
     val batch: Boolean = false,
@@ -49,6 +50,15 @@ internal class DownloadViewModel(private val application: Application) : Android
     val tasks = queue.tasks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val queueStatus = queue.status.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val progress = queue.progress
+    val settings = queue.settings.state
+    private val storageUsage = MutableStateFlow(StorageUsage(0, 0, 0, 0))
+    val usage = storageUsage.asStateFlow()
+    private val updates = UpdateManager(application)
+    private val updateState = MutableStateFlow(UpdateScreenState(engineVersion = queue.engine.activeVersion(),
+        message = queue.engine.lastEngineResult()))
+    val update = updateState.asStateFlow()
+    val appVersion: String get() = application.packageManager.getPackageInfo(application.packageName, 0).versionName.orEmpty()
+    val appUpdateAvailableInBuild: Boolean get() = updates.appUpdatesConfigured
     val reviews = queue.reviews.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val artwork = queue.artwork
     private val videoCache = LinkedHashMap<String, VideoInfo>()
@@ -70,6 +80,10 @@ internal class DownloadViewModel(private val application: Application) : Android
     }
 
     fun setMode(batch: Boolean) = mutableState.update { if (it.busy) it else it.copy(batch = batch, local = false, musicOpen = false) }
+    fun tab(value: AppTab) {
+        mutableState.update { it.copy(tab = value, local = value == AppTab.CONVERT) }
+        if (value == AppTab.SETTINGS) refreshUsage()
+    }
     fun openConverter() = mutableState.update { if (it.busy) it else it.copy(local = true, musicOpen = false, message = null, error = null) }
     fun setBatchFormat(format: OutputFormat) = mutableState.update { it.copy(batchFormat = format) }
     fun setBatchInput(value: String) = mutableState.update { it.copy(batchInput = value.take(65536), error = null) }
@@ -85,6 +99,7 @@ internal class DownloadViewModel(private val application: Application) : Android
     }
 
     private fun useShare(link: String) {
+        tab(AppTab.DOWNLOAD)
         setMode(false)
         setInput(link)
     }
@@ -97,7 +112,10 @@ internal class DownloadViewModel(private val application: Application) : Android
         }
         runOperation(inspecting = true) {
             val info = queue.engine.inspect(url)
-            mutableState.update { it.copy(info = info, quality = info.qualities.firstOrNull()) }
+            val preferred = queue.settings.value.height
+            val height = if (preferred == null) info.qualities.firstOrNull()
+            else info.qualities.filter { it <= preferred }.maxOrNull() ?: info.qualities.minOrNull()
+            mutableState.update { it.copy(info = info, quality = height) }
         }
     }
 
@@ -302,7 +320,8 @@ internal class DownloadViewModel(private val application: Application) : Android
         application.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val selection = queue.converter.sources.inspect(uri)
         mutableState.update {
-            it.copy(localSource = selection, localOptions = LocalOptions(),
+            it.copy(localSource = selection, localOptions = LocalOptions(hardware = queue.settings.value.hardware,
+                audioKbps = queue.settings.value.mp3),
                 localFormat = if (selection.info.video == null) OutputFormat.MP3 else OutputFormat.MP4)
         }
     }
@@ -348,6 +367,84 @@ internal class DownloadViewModel(private val application: Application) : Android
     fun edit(id: String, action: QueueEdit) = runOperation {
         val error = queue.edit(id, action)
         mutableState.update { it.copy(error = error) }
+    }
+
+    fun setTheme(value: AppTheme) = queue.settings.change { it.copy(theme = value) }
+    fun setDefaultHeight(value: Int?) = queue.settings.change { it.copy(height = value) }
+    fun setDefaultMp3(value: Int?) = queue.settings.change { it.copy(mp3 = value) }
+    fun setDefaultHardware(value: Boolean) = queue.settings.change { it.copy(hardware = value) }
+
+    fun saveFolder(id: String?, uri: Uri?) = runOperation {
+        val choice = if (uri == null) StorageChoice() else queue.saf.remember(uri)
+        queue.setFolder(id, choice)
+        mutableState.update { it.copy(message = "저장 위치를 변경했습니다.") }
+    }
+
+    suspend fun historyLocation(task: DownloadTask): String = queue.fileState(task)
+    fun hideHistory(id: String) = runOperation { queue.hideHistory(id) }
+    fun deleteHistoryFile(id: String) = runOperation { queue.deleteHistoryFile(id) }
+
+    fun refreshUsage() {
+        viewModelScope.launch { optional { queue.usage() }?.let { storageUsage.value = it } }
+    }
+
+    fun cleanCaches() = runOperation {
+        queue.clearCaches()
+        storageUsage.value = queue.usage()
+        mutableState.update { it.copy(message = "검색 캐시와 완료된 작업의 임시 파일을 정리했습니다.") }
+    }
+
+    fun checkAppUpdate() = updateOperation {
+        val candidate = updates.findApp()
+        it.copy(app = candidate, apk = null, message = if (candidate == null) "설치할 새 앱 버전이 없습니다." else "새 앱 버전이 있습니다.")
+    }
+
+    fun downloadAppUpdate() = updateOperation {
+        val candidate = checkNotNull(it.app)
+        it.copy(apk = updates.fetchApp(candidate), message = "APK 검증 완료. 설치를 선택하세요.")
+    }
+
+    fun installAppUpdate() = updateOperation {
+        queue.whileQueueIdle { updates.installationSource(checkNotNull(it.apk), checkNotNull(it.app)) }
+        it.copy(message = "Android 설치 화면에서 승인하세요.")
+    }
+
+    fun checkEngineUpdate() = updateOperation {
+        val candidate = updates.findEngine(queue.engine.activeVersion())
+        it.copy(engine = candidate, message = if (candidate == null) "현재 yt-dlp가 최신입니다." else "새 엔진 버전이 있습니다.")
+    }
+
+    fun applyEngineUpdate() = updateOperation {
+        val candidate = checkNotNull(it.engine)
+        val binary = updates.fetchEngine(candidate)
+        try {
+            queue.whileQueueIdle { queue.engine.activateEngine(binary, candidate.version) }
+        } finally {
+            binary.delete()
+        }
+        it.copy(engineVersion = queue.engine.activeVersion(), engine = null, message = queue.engine.lastEngineResult())
+    }
+
+    fun rollbackEngineUpdate() = updateOperation {
+        queue.whileQueueIdle { queue.engine.rollbackEngine() }
+        it.copy(engineVersion = queue.engine.activeVersion(), engine = null, message = queue.engine.lastEngineResult())
+    }
+
+    private fun updateOperation(action: suspend (UpdateScreenState) -> UpdateScreenState) {
+        if (updateState.value.busy) return
+        updateState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            try {
+                updateState.update { it.copy(message = "확인 중") }
+                updateState.value = action(updateState.value).copy(busy = false)
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                updateState.update { it.copy(message = failure.message ?: "업데이트 확인을 완료하지 못했습니다.", busy = false) }
+            } finally {
+                updateState.update { it.copy(busy = false) }
+            }
+        }
     }
 
     private fun runOperation(inspecting: Boolean = false, block: suspend () -> Unit) {

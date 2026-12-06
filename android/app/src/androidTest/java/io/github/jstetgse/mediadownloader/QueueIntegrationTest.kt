@@ -1,6 +1,8 @@
 package io.github.jstetgse.mediadownloader
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -16,23 +18,33 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class QueueIntegrationTest {
     private lateinit var context: Context
     private lateinit var database: QueueDatabase
     private lateinit var queue: DownloadQueue
+    private lateinit var testPrefs: String
     private val one = "https://youtu.be/HOfdboHvshg"
     private val two = "https://music.youtube.com/watch?v=NPdgPZ0u3zQ"
 
     @Before
     fun create() {
         context = InstrumentationRegistry.getInstrumentation().targetContext
+        testPrefs = "queue-integration-" + UUID.randomUUID()
+        val isolated = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+                super.getSharedPreferences(if (name == "preferences") testPrefs else name, mode)
+        }
         database = Room.inMemoryDatabaseBuilder(context, QueueDatabase::class.java).build()
-        queue = DownloadQueue(context, database)
+        queue = DownloadQueue(isolated, database)
     }
 
-    @After fun close() = database.close()
+    @After fun close() {
+        database.close()
+        context.deleteSharedPreferences(testPrefs)
+    }
 
     @Test
     fun concurrentRegistrationAndClaimStayUniqueAndFifo() = runBlocking {
