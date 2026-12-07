@@ -19,8 +19,8 @@ android {
         applicationId = "io.github.jstetgse.mediadownloader"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.0.0-alpha07"
+        versionCode = 9
+        versionName = "1.0.0-alpha09"
         ndk.abiFilters += "arm64-v8a"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val updatePublicKey = providers.gradleProperty("androidUpdatePublicKey").orElse("").get()
@@ -31,6 +31,12 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".verification"
+        }
+        create("motion") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".motion"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
     }
 
@@ -82,7 +88,7 @@ extensions.configure<ApplicationAndroidComponentsExtension> {
         variant.sources.res?.addGeneratedSourceDirectory(bundleYtDlp, BundleYtDlp::resources)
         if (variant.buildType == "debug" && providers.gradleProperty("stage5UpdateFixture").orNull == "true") {
             variant.outputs.forEach {
-                it.versionCode.set(8)
+                it.versionCode.set(10)
                 it.versionName.set("1.0.1")
             }
         }
@@ -91,6 +97,7 @@ extensions.configure<ApplicationAndroidComponentsExtension> {
 
 dependencies {
     implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.compose.material:material:1.13.1")
     implementation("org.bouncycastle:bcpg-jdk18on:1.84")

@@ -2,6 +2,7 @@ package io.github.jstetgse.mediadownloader
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.layout.*
@@ -15,9 +16,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalView
@@ -105,19 +111,33 @@ internal fun ClassicScreen(
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colors.onBackground,
         LocalClassicEditorChrome provides { darkEditor = it }) {
-        ClassicDrawer(drawer, allowOpen = destination == Destination.HOME, menu = {
-            Box(Modifier.fillMaxWidth().background(ClassicStatus).windowInsetsTopHeight(WindowInsets.statusBars))
-            Column(Modifier.background(ClassicBar).fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BrandIcon()
-                Text("Media Downloader", color = Color.White, style = MaterialTheme.typography.h6)
+        ClassicDrawer(drawer, allowOpen = destination == Destination.HOME, menu = { leftInset ->
+            val header = ImageBitmap.imageResource(R.drawable.drawer_header)
+            LaunchedEffect(header) { header.asAndroidBitmap().prepareToDraw() }
+            val shade = remember {
+                Brush.verticalGradient(listOf(
+                    Color.Black.copy(alpha = .42f), Color.Black.copy(alpha = .20f), Color.Black.copy(alpha = .54f),
+                ))
             }
-            DrawerEntry("대기열", R.drawable.classic_queue) { navigate(Destination.QUEUE) }
-            DrawerEntry("음악 검토", R.drawable.classic_music, enabled = !state.busy) { navigate(Destination.MUSIC) }
+            Box(Modifier.fillMaxWidth().background(ClassicBar)) {
+                Image(header, contentDescription = null,
+                    modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                Box(Modifier.matchParentSize().background(shade))
+                Column(Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                    .absolutePadding(left = leftInset + DrawerHeaderAxis - 16.dp, right = 20.dp,
+                        top = 56.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BrandIcon()
+                    Text("Media Downloader", color = Color.White, style = MaterialTheme.typography.h6)
+                }
+            }
+            DrawerEntry("대기열", R.drawable.classic_queue, leftInset) { navigate(Destination.QUEUE) }
+            DrawerEntry("음악 검토", R.drawable.classic_music, leftInset, enabled = !state.busy) { navigate(Destination.MUSIC) }
             Divider(color = classicDivider(), modifier = Modifier.padding(vertical = 8.dp))
-            DrawerEntry("설정", R.drawable.classic_settings) { navigate(Destination.SETTINGS) }
-            DrawerEntry("업데이트", R.drawable.classic_refresh) { navigate(Destination.UPDATE) }
-            DrawerEntry("앱 정보", R.drawable.classic_info) { navigate(Destination.ABOUT) }
+            DrawerEntry("설정", R.drawable.classic_settings, leftInset) { navigate(Destination.SETTINGS) }
+            DrawerEntry("업데이트", R.drawable.classic_refresh, leftInset) { navigate(Destination.UPDATE) }
+            DrawerEntry("앱 정보", R.drawable.classic_info, leftInset) { navigate(Destination.ABOUT) }
         }) {
             Column(Modifier.fillMaxSize().background(MaterialTheme.colors.background)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding()) {
