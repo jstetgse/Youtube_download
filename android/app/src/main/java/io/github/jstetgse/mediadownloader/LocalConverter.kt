@@ -111,7 +111,7 @@ internal class LocalConverter(
                 return "하드웨어 · " + name
             } catch (error: Exception) {
                 if (error is CancellationException || error is DeviceTooHot || isStorageFailure(error)) throw error
-                softwareReason = error.message?.take(140) ?: "하드웨어 인코딩 검증 실패"
+                softwareReason = safeFailureText(error.message, "하드웨어 인코딩 검증 실패", 140)
                 report(ConversionProgress("하드웨어 경로 검증 실패 · FFmpeg로 다시 변환"))
                 output.delete()
             } finally {

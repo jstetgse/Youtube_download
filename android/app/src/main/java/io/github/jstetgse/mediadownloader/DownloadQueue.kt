@@ -127,7 +127,7 @@ internal class DownloadQueue internal constructor(
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
                 storage.cleanWork(id)
-                issues += (review.title ?: video) + ": " + (failure.message ?: "등록에 실패했습니다.")
+                issues += (review.title ?: video) + ": " + safeFailureText(failure.message, "등록에 실패했습니다.")
                 continue
             }
             artwork.remove(review.id)

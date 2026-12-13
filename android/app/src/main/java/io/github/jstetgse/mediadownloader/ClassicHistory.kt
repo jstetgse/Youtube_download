@@ -194,7 +194,7 @@ private fun HistoryDetail(
                 task.completedAt?.let { DateFormat.getDateTimeInstance().format(Date(it)) }).joinToString(" · "))
         }
         if (task.state == TaskState.DONE) item { Text(location, style = MaterialTheme.typography.body2) }
-        task.error?.let { item { Text(it, color = MaterialTheme.colors.error) } }
+        task.error?.let { item { Text(safeFailureText(it, "작업에 실패했습니다."), color = MaterialTheme.colors.error) } }
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 file?.let { saved -> Button(onClick = { open(saved) }) {
@@ -238,5 +238,6 @@ private fun HistoryActions(task: DownloadTask, file: SavedDownload?, model: Down
             TextButton(onClick = { confirm = false; model.deleteHistoryFile(task.id) }) { Text("파일 삭제") }
         }, dismissButton = { TextButton(onClick = { confirm = false }) { Text("취소") } })
     if (error) ClassicDialog(onDismissRequest = { error = false }, title = { Text("오류 상세") },
-        text = { Text(task.error.orEmpty()) }, confirmButton = { TextButton(onClick = { error = false }) { Text("닫기") } })
+        text = { Text(safeFailureText(task.error, "작업에 실패했습니다.")) },
+        confirmButton = { TextButton(onClick = { error = false }) { Text("닫기") } })
 }

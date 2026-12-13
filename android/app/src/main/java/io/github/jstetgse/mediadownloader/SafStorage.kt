@@ -161,5 +161,4 @@ internal class SafStorage(context: Context) {
 }
 
 internal fun safFileName(title: String, task: DownloadTask, format: OutputFormat): String =
-    title.replace(Regex("[\\p{Cntrl}/\\\\:*?\"<>|]"), "_").trim().take(115).ifBlank { "Media Downloader" } +
-        " [" + task.id + "]." + format.extension
+    mediaFileName(title, " [" + task.id + "]." + format.extension, 115)

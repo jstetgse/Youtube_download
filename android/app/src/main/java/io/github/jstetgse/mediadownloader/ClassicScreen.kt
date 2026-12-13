@@ -470,7 +470,7 @@ internal fun ClassicTaskRow(task: DownloadTask, allProgress: RunningDownload?, m
         text = {
             Column {
                 Text(task.folderLabel ?: "다운로드 / Media Downloader")
-                task.error?.let { Text(it) }
+                task.error?.let { Text(safeFailureText(it, "작업에 실패했습니다.")) }
             }
         }, confirmButton = { TextButton(onClick = { details = false }) { Text("닫기") } })
 }

@@ -75,7 +75,7 @@ class DownloadService : Service() {
                             } catch (error: RuntimeException) {
                                 queue.finish(task.id, TaskState.INTERRUPTED,
                                     "Android가 백그라운드 작업 시작을 제한했습니다. 앱에서 재개하세요.")
-                                Log.w(TAG, "포그라운드 서비스 전환 실패", error)
+                                Log.w(TAG, "포그라운드 서비스 전환 실패 (${error.javaClass.simpleName})")
                                 stopSelf()
                             }
                         }
@@ -84,7 +84,7 @@ class DownloadService : Service() {
                 }
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
-                Log.e(TAG, "대기열 서비스를 시작하지 못했습니다.", exception)
+                Log.e(TAG, "대기열 서비스 시작 실패 (${exception.javaClass.simpleName})")
                 stopSelf()
             }
         }
@@ -103,7 +103,7 @@ class DownloadService : Service() {
             foreground(current?.isLocal ?: (intent?.getBooleanExtra(LOCAL, false) == true),
                 notice("대기열 확인 중", current?.id, current?.title))
         } catch (error: RuntimeException) {
-            Log.w(TAG, "포그라운드 서비스 시작 제한", error)
+            Log.w(TAG, "포그라운드 서비스 시작 제한 (${error.javaClass.simpleName})")
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -166,13 +166,13 @@ class DownloadService : Service() {
                     else -> TaskState.FAILED
                 }
                 error = when {
-                    exception is MusicTagFailure -> exception.message
+                    exception is MusicTagFailure -> safeFailureText(exception.message, "음악 태그를 기록하지 못했습니다.", 420)
                     offline -> "인터넷 연결을 확인한 뒤 대기열을 재개하세요."
                     isStorageFailure(exception) ->
                         DownloadQueue.SPACE_ERROR
-                    else -> exception.message?.trim()?.take(420) ?: "작업에 실패했습니다. 재시도하세요."
+                    else -> safeFailureText(exception.message, "작업에 실패했습니다. 재시도하세요.", 420)
                 }
-                Log.w(TAG, "다운로드 작업 실패", exception)
+                Log.w(TAG, "다운로드 작업 실패 (${exception.javaClass.simpleName})")
             } finally {
                 try {
                     withContext(NonCancellable) { queue.finish(task.id, result, error) }

@@ -280,7 +280,10 @@ internal class DownloadEngine(private val context: Context) {
             val status = process.waitFor()
             stdout.join()
             stderr.join()
-            check(status == 0) { errors.toString().trim().ifBlank { "미디어 도구가 종료되었습니다. ($status)" } }
+            if (status != 0) {
+                if (errors.contains("No space left", ignoreCase = true)) throw InsufficientSpace()
+                error("미디어 도구가 종료되었습니다. ($status) 입력 파일이나 연결을 확인하세요.")
+            }
             pipeError.get()?.let { throw it }
             return output.toString()
         } finally {

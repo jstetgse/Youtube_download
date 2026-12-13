@@ -130,7 +130,7 @@ internal class DownloadStorage(private val context: Context) {
 
     suspend fun publish(uri: Uri, title: String, format: OutputFormat) = withContext(Dispatchers.IO) {
         val values = ContentValues().apply {
-            put(MediaColumns.DISPLAY_NAME, safeTitle(title) + "." + format.extension)
+            put(MediaColumns.DISPLAY_NAME, mediaFileName(title, "." + format.extension, 72))
             put(MediaColumns.IS_PENDING, 0)
         }
         check(resolver.update(uri, values, null, null) == 1) { "파일 저장을 완료하지 못했습니다." }
@@ -181,9 +181,24 @@ internal class DownloadStorage(private val context: Context) {
     @Suppress("DEPRECATION")
     private fun includingPending(uri: Uri) = MediaStore.setIncludePending(uri)
 
-    private fun safeTitle(title: String): String =
-        title.replace(Regex("[\\p{Cntrl}/\\\\:*?\"<>|]"), "_")
-            .take(72).trim().trim('.').ifBlank { "Media Downloader" }
+}
+
+private val forbiddenFileNameCharacters = Regex("[\\p{Cntrl}/\\\\:*?\"<>|]")
+
+internal fun mediaFileName(title: String, suffix: String, titleLimit: Int): String {
+    val cleaned = title.replace(forbiddenFileNameCharacters, "_").trim()
+    val byteLimit = 255 - suffix.toByteArray(Charsets.UTF_8).size
+    var index = 0
+    var bytes = 0
+    while (index < cleaned.length) {
+        val next = index + Character.charCount(cleaned.codePointAt(index))
+        val size = cleaned.substring(index, next).toByteArray(Charsets.UTF_8).size
+        if (next > titleLimit || bytes + size > byteLimit) break
+        index = next
+        bytes += size
+    }
+    return cleaned.substring(0, index).trim { it.isWhitespace() || it == '.' }
+        .ifBlank { "Media Downloader" } + suffix
 }
 
 internal fun fingerprint(input: InputStream, output: OutputStream? = null, checkActive: () -> Unit = {}): FileDigest {

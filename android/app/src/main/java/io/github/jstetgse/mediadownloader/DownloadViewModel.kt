@@ -466,7 +466,9 @@ internal class DownloadViewModel(private val application: Application) : Android
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                updateState.update { it.copy(message = failure.message ?: "업데이트 확인을 완료하지 못했습니다.", busy = false) }
+                updateState.update {
+                    it.copy(message = safeFailureText(failure.message, "업데이트 확인을 완료하지 못했습니다."), busy = false)
+                }
             } finally {
                 updateState.update { it.copy(busy = false) }
             }
@@ -490,8 +492,8 @@ internal class DownloadViewModel(private val application: Application) : Android
 
     private fun showFailure(exception: Exception) {
         if (exception is CancellationException) throw exception
-        Log.w("MediaDownloader", "요청을 처리하지 못했습니다.", exception)
-        mutableState.update { it.copy(error = exception.message?.take(500) ?: "요청을 처리하지 못했습니다.") }
+        Log.w("MediaDownloader", "요청 처리 실패 (${exception.javaClass.simpleName})")
+        mutableState.update { it.copy(error = safeFailureText(exception.message, "요청을 처리하지 못했습니다.")) }
     }
 
     private fun finishOperation() {

@@ -36,4 +36,15 @@ class DownloadStorageTest {
         assertFalse(isContinuationFile("result-18.temp.mp4"))
         assertFalse(isContinuationFile("ready.mp4"))
     }
+
+    @Test
+    fun safNameFitsUtf8FileNameLimitAndKeepsTheTaskSuffix() {
+        val task = DownloadTask("098927c1-9f5f-4177-862f-b1b2d8455203", 1, "test-media", "", "MP4", null, "test")
+        val name = safFileName("한글/日本語😀".repeat(30), task, OutputFormat.MP4)
+        assertTrue(name.toByteArray(Charsets.UTF_8).size <= 255)
+        assertTrue(name.startsWith("한글_日本語😀"))
+        assertTrue(name.endsWith(" [${task.id}].mp4"))
+        assertFalse(name.contains('/'))
+        assertFalse(name.contains('\uFFFD'))
+    }
 }
