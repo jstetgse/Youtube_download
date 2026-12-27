@@ -1,0 +1,6 @@
+bin/
+obj/
+artifacts/
+.nuget/
+.dotnet/
+tools/

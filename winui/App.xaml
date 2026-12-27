@@ -1,0 +1,23 @@
+<Application x:Class="MediaDownloader.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+      </ResourceDictionary.MergedDictionaries>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#515BC0"/>
+          <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#626DD0"/>
+          <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#7079D0"/>
+          <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#454FA8"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#A8AEFF"/>
+          <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#969EEF"/>
+          <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#828BE0"/>
+          <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#B8BEFF"/>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>
