@@ -44,6 +44,8 @@ public sealed partial class MainWindow : Window
         UpdateQualities();
         ApplyTheme();
         Root.ActualThemeChanged += (_, _) => UpdateTitleBar();
+        Root.SizeChanged += (_, _) => UpdateContentWidth();
+        Nav.DisplayModeChanged += (_, _) => UpdateContentWidth();
         UpdateTitleBar();
         UpdateSettings();
         initializing = false;
@@ -76,6 +78,15 @@ public sealed partial class MainWindow : Window
         QueuePage.Visibility = tag == "queue" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
+    }
+    private void ContentSizeChanged(object sender, SizeChangedEventArgs e) => UpdateContentWidth();
+    private void UpdateContentWidth()
+    {
+        if (ContentStack == null || ContentScroll == null || Root.ActualWidth <= 0 || ContentScroll.ActualWidth <= 0) return;
+        var pane = Nav.DisplayMode == NavigationViewDisplayMode.Expanded && Nav.IsPaneOpen ? Nav.OpenPaneLength : Nav.CompactPaneLength;
+        var available = Math.Min(ContentScroll.ActualWidth, Math.Max(0, Root.ActualWidth - pane));
+        var width = Math.Min(1120, Math.Max(0, available - 12));
+        if (Math.Abs(ContentStack.Width - width) > 0.5 || double.IsNaN(ContentStack.Width)) ContentStack.Width = width;
     }
     private void ShowQueue() => Nav.SelectedItem = Nav.MenuItems[1];
     private async void Paste(object sender, RoutedEventArgs e)
@@ -179,7 +190,7 @@ public sealed partial class MainWindow : Window
         if (ReferenceEquals(sender, DownloadButton)) _ = ProcessQueue();
     }
     private void StartQueue(object sender, RoutedEventArgs e) => _ = ProcessQueue();
-    private void UpdateQueue() => QueueSummary.Text = $"전체 {jobs.Count} · 진행 중 {(active == null ? 0 : 1)} · 대기 {jobs.Count(j => j.Phase == "대기 중")} · 완료 {jobs.Count(j => j.Phase == "완료")}";
+    private void UpdateQueue() => QueueSummary.Text = $"전체 {jobs.Count} · 진행 중 {(active == null ? 0 : 1)} · 대기 {jobs.Count(j => j != active && j.Phase == "대기 중")} · 완료 {jobs.Count(j => j.Phase == "완료")}";
     private async Task ProcessQueue()
     {
         if (running || shuttingDown) return;

@@ -38,7 +38,7 @@ function Measure-App([string]$name,[string]$exe,[string]$arguments) {
             Start-Sleep -Milliseconds 1200
             $last=Snapshot $process.Id
             $sample.Stop()
-            [pscustomobject]@{App=$name;Run=$i;StartMs=[math]::Round($elapsed,1);WorkingMiB=$last.WorkingMiB;RootMiB=$last.RootMiB;Processes=$last.Count;IdleCpuPercent=[math]::Round([math]::Max(0,($last.CPU-$first.CPU))/$sample.Elapsed.TotalSeconds/[Environment]::ProcessorCount*100,3)}
+            [pscustomobject]@{App=$name;Run=$i;StartMs=[math]::Round($elapsed,1);WorkingMiB=$last.WorkingMiB;RootMiB=$last.RootMiB;Processes=$last.Count;IdleCpuPercent=[math]::Round([math]::Max(0.0,([double]$last.CPU-[double]$first.CPU))/$sample.Elapsed.TotalSeconds/[Environment]::ProcessorCount*100,3)}
         } finally {
             if(!$process.HasExited){[void]$process.CloseMainWindow();if(!$process.WaitForExit(5000)){$process.Kill($true);$process.WaitForExit()}}
         }

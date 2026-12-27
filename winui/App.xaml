@@ -6,18 +6,25 @@
       </ResourceDictionary.MergedDictionaries>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#515BC0"/>
-          <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#626DD0"/>
-          <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#7079D0"/>
-          <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#454FA8"/>
+          <Color x:Key="BrandAccentColor">#394AA5</Color>
+          <SolidColorBrush x:Key="BrandAccentBrush" Color="{ThemeResource BrandAccentColor}"/>
+          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="White"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#A8AEFF"/>
-          <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#969EEF"/>
-          <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#828BE0"/>
-          <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#B8BEFF"/>
+          <Color x:Key="BrandAccentColor">#AAB8FF</Color>
+          <SolidColorBrush x:Key="BrandAccentBrush" Color="{ThemeResource BrandAccentColor}"/>
+          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="#171A2F"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+          <Color x:Key="BrandAccentColor">#FFFF00</Color>
+          <SolidColorBrush x:Key="BrandAccentBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+      <Style x:Key="BrandButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+        <Setter Property="Background" Value="{ThemeResource BrandAccentBrush}"/>
+        <Setter Property="Foreground" Value="{ThemeResource BrandAccentForegroundBrush}"/>
+      </Style>
     </ResourceDictionary>
   </Application.Resources>
 </Application>

@@ -9,6 +9,7 @@
       </StackPanel>
     </Grid>
     <NavigationView x:Name="Nav" Grid.Row="1" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" OpenPaneLength="208" CompactPaneLength="48" PaneDisplayMode="Auto" ExpandedModeThresholdWidth="880" CompactModeThresholdWidth="0" SelectionChanged="Navigate">
+      <NavigationView.Resources><SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="{ThemeResource BrandAccentColor}"/></NavigationView.Resources>
       <NavigationView.MenuItems>
         <NavigationViewItem Content="다운로드" Tag="download" Icon="Download" IsSelected="True"/>
         <NavigationViewItem Content="다운로드 목록" Tag="queue" Icon="List"/>
@@ -17,17 +18,17 @@
         <NavigationViewItem Content="설정" Tag="settings" Icon="Setting"/>
         <NavigationViewItem Content="프로그램 정보" Tag="about" Icon="Help"/>
       </NavigationView.FooterMenuItems>
-      <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="28,24,28,24" Spacing="20" MaxWidth="1120" HorizontalAlignment="Stretch">
+      <ScrollViewer x:Name="ContentScroll" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Left" SizeChanged="ContentSizeChanged">
+        <StackPanel x:Name="ContentStack" Padding="28,24,28,24" Spacing="20" MaxWidth="1120" HorizontalAlignment="Left">
           <StackPanel x:Name="DownloadPage" Spacing="20">
             <StackPanel Spacing="4"><TextBlock Text="다운로드" Style="{StaticResource TitleTextBlockStyle}"/><TextBlock Text="YouTube 링크를 분석하고 원하는 품질로 저장하세요." Opacity="0.72" TextWrapping="Wrap"/></StackPanel>
             <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBox x:Name="UrlBox" PlaceholderText="https://www.youtube.com/watch?v=…" Header="영상 링크" KeyDown="UrlKeyDown" TextChanged="UrlChanged"/>
               <Button Grid.Column="1" VerticalAlignment="Bottom" Click="Paste" ToolTipService.ToolTip="붙여넣기"><FontIcon Glyph="&#xE77F;" FontSize="16"/></Button>
-              <Button x:Name="AnalyzeButton" Grid.Column="2" Content="분석" Click="Analyze" VerticalAlignment="Bottom" Style="{StaticResource AccentButtonStyle}"/>
+              <Button x:Name="AnalyzeButton" Grid.Column="2" Content="분석" Click="Analyze" VerticalAlignment="Bottom" Style="{StaticResource BrandButtonStyle}"/>
             </Grid>
             <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True"/>
-            <ProgressBar x:Name="AnalysisProgress" IsIndeterminate="True" Visibility="Collapsed"/>
+            <ProgressBar x:Name="AnalysisProgress" IsIndeterminate="True" Visibility="Collapsed" Foreground="{ThemeResource BrandAccentBrush}"/>
             <Border x:Name="VideoPanel" Visibility="Collapsed" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
               <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Border CornerRadius="6"><Image x:Name="Thumbnail" Width="128" Height="88" Stretch="UniformToFill"/></Border>
@@ -40,7 +41,7 @@
             </Grid>
             <TextBlock x:Name="QualityHelp" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
             <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBox x:Name="FolderBox" Header="저장 위치" IsReadOnly="True"/><Button Grid.Column="1" Content="찾아보기" VerticalAlignment="Bottom" Click="ChooseFolder"/></Grid>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8"><Button x:Name="AddButton" Content="대기열에 추가" IsEnabled="False" Click="Enqueue"/><Button x:Name="DownloadButton" Content="다운로드 시작" IsEnabled="False" Click="Enqueue" Style="{StaticResource AccentButtonStyle}"/></StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8"><Button x:Name="AddButton" Content="대기열에 추가" IsEnabled="False" Click="Enqueue"/><Button x:Name="DownloadButton" Content="다운로드 시작" IsEnabled="False" Click="Enqueue" Style="{StaticResource BrandButtonStyle}"/></StackPanel>
           </StackPanel>
           <StackPanel x:Name="QueuePage" Spacing="16" Visibility="Collapsed">
             <TextBlock Text="다운로드 목록" Style="{StaticResource TitleTextBlockStyle}"/>
@@ -50,7 +51,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold"/><Button Grid.Column="1" Content="취소" Click="CancelJob" Tag="{Binding}" IsEnabled="{Binding CanCancel}"/>
                 <TextBlock Grid.Row="1" Text="{Binding Detail}" Opacity="0.72" TextWrapping="Wrap"/><Button Grid.Row="1" Grid.Column="1" Content="폴더" Click="RevealJob" Tag="{Binding}" IsEnabled="{Binding CanReveal}"/>
-                <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Value="{Binding Percent}" IsIndeterminate="{Binding Indeterminate}"/>
+                <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Value="{Binding Percent}" IsIndeterminate="{Binding Indeterminate}" Foreground="{ThemeResource BrandAccentBrush}"/>
                 <TextBlock Grid.Row="3" Grid.ColumnSpan="2" Text="{Binding Status}" TextWrapping="Wrap" FontSize="12" Opacity="0.8"/>
               </Grid></DataTemplate></ListView.ItemTemplate>
             </ListView>
