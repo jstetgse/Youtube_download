@@ -10,12 +10,13 @@ public sealed class Preferences
     public string Format { get; set; } = "MP4";
     public int VideoQuality { get; set; }
     public int AudioQuality { get; set; } = 192;
+    public int Parallelism { get; set; } = 1;
     public int Theme { get; set; }
 }
 
 public static class StateStore
 {
-    public static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MediaDownloader.WinUI.Experimental");
+    public static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("MD_WINUI_TEST_PROFILE") == "1" ? "MediaDownloader.WinUI.Experimental.Tests" : "MediaDownloader.WinUI.Experimental");
     private static readonly string SettingsPath = Path.Combine(DirectoryPath, "settings.json");
     public static Preferences Load()
     {
@@ -37,6 +38,10 @@ public sealed class DownloadJob(VideoInfo video, string format, int quality, str
     public string Format { get; } = format;
     public int Quality { get; } = quality;
     public string Folder { get; } = folder;
+    public string CustomName { get; init; } = "";
+    public bool Compatible { get; init; }
+    public bool Waiting => Phase == "대기 중";
+    public bool Retryable => Phase is "실패" or "취소됨";
     public string Title => Video.Title;
     public Uri ThumbnailUri => new(Video.Thumbnail);
     public string Detail => $"{Format} · {(Format == "MP3" ? Quality + " kbps" : Quality == 0 ? "최고 가용" : Quality + "p")} · {Video.Channel}";
@@ -72,4 +77,32 @@ public sealed class DownloadJob(VideoInfo video, string format, int quality, str
         Notify();
     }
     private void Notify() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+}
+
+public sealed record SavedDownload(string Title, string Id, string Format, int Quality, DateTimeOffset Date, long Bytes, string FilePath)
+{
+    public string Url => "https://www.youtube.com/watch?v=" + Id;
+    public Uri ThumbnailUri => new($"https://i.ytimg.com/vi/{Id}/hqdefault.jpg");
+    public string Summary => $"{Date.LocalDateTime:g} · {Format} · {(Quality == 0 ? "최고 가용" : Quality + (Format == "MP3" ? " kbps" : "p"))} · {Bytes:N0} B";
+    public string Location => File.Exists(FilePath) ? FilePath : "파일 없음 · " + FilePath;
+}
+
+public class HistoryStore(string directory)
+{
+    private readonly string path = Path.Combine(directory, "history.json");
+    private static readonly JsonSerializerOptions Options = new() { IgnoreReadOnlyProperties = true };
+    public List<SavedDownload> Load() => File.Exists(path)
+        ? JsonSerializer.Deserialize<List<SavedDownload>>(File.ReadAllBytes(path), Options) ?? [] : [];
+
+    public List<SavedDownload> Change(Action<List<SavedDownload>> edit)
+    {
+        Directory.CreateDirectory(directory);
+        using var guard = File.Open(path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        var rows = Load();
+        edit(rows);
+        var temp = path + ".tmp";
+        File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(rows, Options));
+        File.Move(temp, path, true);
+        return rows;
+    }
 }

@@ -88,7 +88,7 @@ public sealed class MediaService
         var audio = info.Tracks.LastOrDefault(t => !t.HasVideo && t.HasAudio && t.Ext == "m4a") ?? info.Tracks.LastOrDefault(t => !t.HasVideo && t.HasAudio);
         return audio != null ? [video, audio] : throw new IOException("오디오 스트림을 찾을 수 없습니다.");
     }
-    public async Task<string> DownloadAsync(VideoInfo info, string format, int quality, string folder, IProgress<MediaProgress> progress, CancellationToken token)
+    public async Task<string> DownloadAsync(VideoInfo info, string format, int quality, string folder, IProgress<MediaProgress> progress, CancellationToken token, string customName = "", bool compatible = false)
     {
         Directory.CreateDirectory(folder);
         var work = Path.Combine(folder, ".md-winui-" + Guid.NewGuid().ToString("N"));
@@ -122,7 +122,7 @@ public sealed class MediaService
                     if (percent.HasValue) lastPercent = percent.Value;
                     if (progressClock.ElapsedMilliseconds < 150 && percent != 100) return;
                     progressClock.Restart();
-                    progress.Report(new("다운로드 중", percent, parts[3].Trim().Replace("Unknown B/s", ""), index == ids.Length - 1 && int.TryParse(parts[4], out _) ? parts[4] + "초" : ""));
+                    progress.Report(new(tracks[index].HasVideo ? "영상 다운로드 중" : "음원 다운로드 중", percent, parts[3].Trim().Replace("Unknown B/s", ""), index == ids.Length - 1 && int.TryParse(parts[4], out _) ? parts[4] + "초" : ""));
                 }
             }, work);
             var inputs = ids.Select(id => Directory.GetFiles(work, "track-" + id + ".*").Single(f => Regex.IsMatch(Path.GetExtension(f), @"^\.(mp4|m4a|mkv|webm|opus|aac|mp3|ts|ogg|mov|flac)$"))).ToArray();
@@ -132,8 +132,23 @@ public sealed class MediaService
             if (format == "MP4")
             {
                 progress.Report(new("영상 및 음원 병합 중"));
+                bool encode = false;
                 bool copyAudio = tracks.Last().Audio.StartsWith("mp4a") || tracks.Last().Audio is "aac" or "mp3" or "opus";
-                args.AddRange(["-map", "0:v:0", "-map", inputs.Length == 2 ? "1:a:0" : "0:a:0", "-c:v", "copy", "-c:a", copyAudio ? "copy" : "aac"]);
+                if (compatible)
+                {
+                    using var source = JsonDocument.Parse(await RunAsync("ffprobe", ["-v","error","-show_streams","-of","json",inputs[0]], ct));
+                    var stream = source.RootElement.GetProperty("streams").EnumerateArray().First(x => Get(x,"codec_type") == "video");
+                    bool hdr = Get(stream,"color_transfer") is "smpte2084" or "arib-std-b67";
+                    encode = hdr || Get(stream,"codec_name") != "h264" || Get(stream,"pix_fmt") != "yuv420p";
+                    copyAudio = tracks.Last().Audio.StartsWith("mp4a") || tracks.Last().Audio == "aac";
+                    if (encode)
+                    {
+                        progress.Report(new(hdr ? "HDR → SDR 변환 중" : "영상 변환 중"));
+                        args.AddRange(["-preset","veryfast","-threads:v","2","-pix_fmt","yuv420p","-fps_mode","passthrough"]);
+                        if (hdr) args.AddRange(["-vf","zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=2,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"]);
+                    }
+                }
+                args.AddRange(["-map", "0:v:0", "-map", inputs.Length == 2 ? "1:a:0" : "0:a:0", "-c:v", encode ? "libx264" : "copy", "-c:a", copyAudio ? "copy" : "aac"]);
                 if (!copyAudio) args.AddRange(["-b:a", "320k"]);
             }
             else
@@ -147,8 +162,11 @@ public sealed class MediaService
             var streams = probe.RootElement.GetProperty("streams").EnumerateArray().ToArray();
             if (!streams.Any(s => Get(s, "codec_type") == "audio") || format == "MP4" && !streams.Any(s => Get(s, "codec_type") == "video" && Number(s, "height") == tracks[0].Height)) throw new IOException("출력 파일의 스트림 검증에 실패했습니다.");
             ct.ThrowIfCancellationRequested();
-            var stem = string.Concat(info.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) || char.IsControl(c) ? '_' : c)).Trim(' ', '.');
+            var stem = string.Concat((string.IsNullOrWhiteSpace(customName) ? info.Title : customName).Select(c => Path.GetInvalidFileNameChars().Contains(c) || char.IsControl(c) ? '_' : c)).Trim(' ', '.');
             if (stem.Length > 100) stem = stem[..100];
+            stem = stem.TrimEnd(' ', '.');
+            if (stem.Length > 0 && char.IsHighSurrogate(stem[^1])) stem = stem[..^1];
+            if (Regex.IsMatch(stem, @"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)", RegexOptions.IgnoreCase)) stem = "_" + stem;
             if (stem.Length == 0) stem = info.Id;
             var extension = "." + format.ToLowerInvariant();
             for (int i = 0; ; i++)

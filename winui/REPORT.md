@@ -1,72 +1,52 @@
-# Media Downloader 2.0.0-alpha03 — Fluent UI 검증 보고서
+# Media Downloader 2.0.0-alpha04
 
-기준 커밋 `651d4b8`, 브랜치 `experimental/winui3`, Windows x64. Electron 및 Android 소스와 alpha01·alpha02 배포본을 보존했다. 이번 변경은 WinUI 화면 구성과 표시 상태에 한정했다. MediaService, DPI 매니페스트 및 기존 미디어 엔진은 변경하지 않았다.
+기준은 experimental/winui3의 2e937b7이다. 배포 폴더는 artifacts/2.0.0-alpha04/Release-x64이고 실행 파일은 MediaDownloader.WinUI.exe다. Windows x64 Debug 빌드 경고·오류 0건, Release 게시 성공. artifacts/Media-Downloader-WinUI-2.0.0-alpha04-x64.zip은 239,844,870 bytes이며 압축된 523개 파일의 SHA-256이 빌드 폴더와 모두 일치했다.
 
-## 구현
+ZIP SHA-256 `4179c0fb3c3ec8fd6caf59e9c45cacea81826ec18a9414cae80b94f6cced7b51`
 
-- 새 다운로드와 대기열을 하나의 관리자 페이지에 통합했다. URL, 분석, 썸네일, 형식, 품질, 저장 폴더, 추가·시작 버튼을 같은 화면에 배치했다.
-- 전체·진행 중·대기·완료·실패/취소 필터 및 실시간 개수, 빈 상태, 작업별 취소·폴더 열기 버튼을 제공한다. 썸네일과 분석 결과의 제목·채널, 선택 품질, 단계, 진행률, 속도 및 ETA를 표시한다.
-- WinUI ListView의 기본 가상화 패널 및 독립적인 목록 스크롤을 사용한다. 상태 변경 시 필터를 갱신하고 진행률 이벤트에서는 목록 전체를 재구축하지 않는다. 완료는 녹색 막대와 100%로 표시한다.
-- 최대 1320 DIP 콘텐츠 너비와 중앙 정렬, 좁은 창에서 폴더 컨트롤 재배치 및 NavigationView 자동 접기를 적용했다. Mica, 네이티브 컨트롤, 브랜드 포인트 색상, 라이트·다크·시스템 테마를 유지했다.
+## Electron v1.2.1 이식 범위
 
-## 빌드 및 실제 화면
-
-Debug/Release x64 최종 빌드 모두 경고 0개, 오류 0개. Release 실행 파일에서 추출한 매니페스트와 실행 중 DPI 진단을 확인했다. 2560×1600, 175% 화면에서 프로세스/창/스레드 PerMonitorV2, WindowDpi 168, XamlRoot 1.75, 루트 Scale (1,1,1), ElementRasterizationScale 1, LayoutRounding true, MicaBackdrop을 관측했다.
-
-| 실제 검사 | 결과 |
+| 비교한 소스 | WinUI 구현 및 차이 |
 |---|---|
-| 시스템 테마(라이트) / 다크 | 통과. 원본 PNG 보관 |
-| 일반 창 | 1730×1250, 분석 및 다운로드 조작 확인 |
-| 최대화 | 2560×1516, 목록 2건 및 완료 상태 확인 |
-| 좁은 창 | 1280×1516, 자동 접힘, 폴더 재배치 및 버튼 조작 확인 |
-| 다운로드 등록·시작·실시간 목록 | 실제 영상 분석, 대기 등록, 대기열 시작 및 즉시 시작 확인 |
-| 상태 필터 | 진행 중에는 진행 항목만, 완료 후 빈 화면, 완료 2건, 대기 1건 및 취소 1건 확인 |
-| 완료 상태 | 두 파일이 서로 다른 이름으로 저장되고 녹색 막대와 100% 표시 확인 |
+| tools.ts, media.ts | 단일 영상 ID 정규화, 플레이리스트 차단, yt-dlp 인자 배열 및 Deno, 스트림 재조회. Electron의 분석 캐시와 디스크 여유량 사전 계산은 미이식 |
+| mp4.ts | 최고 가용 또는 실제 해상도, FPS·동적 범위·코덱 표시, MP4 원본 복사와 호환성 H.264/AAC CPU 경로. GPU와 Dolby Vision 예외 처리 동등성 미확인 |
+| media.ts | MP3 목표 128/192/256/320 kbps, 파일명 지정과 예약명 처리, 충돌 시 번호 부여 |
+| main.ts, queue.ts | 한 줄에 한 URL, 중복 ID 및 실패 분리, 공통 품질은 교집합, 개별 품질과 체크 선택. 기본 순차, 최대 4개, 다음 작업부터 중지, 취소·재시도·대기 제거. 대기열은 세션 단위이며 Electron의 영구 대기열 복구와 순서 이동은 미이식 |
+| main.ts | WinUI 전용 history.json에 완료 기록 원자적 저장. 목록 검색, 파일·폴더 열기, URL 복사, 개별 및 전체 기록 삭제, 누락된 파일 표시. 품질은 요청값이며 최고 가용은 그대로 표시 |
+| 화면 | Mica, NavigationView, 테마, 목록 가상화, PerMonitorV2 유지. 여러 링크 모드에서 등록 버튼 잘림을 발견해 스크롤 바깥에 고정 |
 
-원본 PNG와 DPI JSON은 `artifacts/alpha03-validation/`에 저장했다: `alpha03-light.png`, `alpha03-dark.png`, `alpha03-analysis.png`, `alpha03-progress.png`, `alpha03-active-filter.png`, `alpha03-maximized.png`, `alpha03-narrow.png`. XAML 실행 로그는 `alpha03-final-xaml.jsonl`, EXE 매니페스트는 `alpha03.manifest.xml`이다. 테스트 중 변경한 저장 폴더와 테마는 Downloads 및 시스템 설정으로 복원했다. 디스플레이 설정은 변경하지 않았다.
+## 검증
 
-## 성능 측정
+artifacts/alpha04 아래에 light, dark, multiple, advanced, history, progress 원본 PNG 및 DPI JSON을 저장했다. 2560×1600 화면의 175%, 168 DPI, 일반 및 최대화 창에서 실제 앱을 실행했다. 별도 테스트 설정으로 NASA Goddard Earthrise를 분석하고 정상 링크, 동일 영상의 단축 주소, 잘못된 도메인을 함께 입력해 정상·중복·실패가 분리되는 것을 확인했다. 앱에서 같은 영상을 두 건 병렬 완료하고 재실행 후 기록 화면을 열었다. 최종 화면 수정 후 한 건을 다시 저장했다.
 
-같은 PC와 175% 배율, Release 빌드에서 각각 5회 시작했다. 시작은 주 창 핸들과 제목 감지 기준이다. 대기 Working Set은 프로세스 트리 합계다. CPU는 논리 프로세서 전체에 대한 비율이며 짧은 측정 구간에서 0.00%가 관측되었다.
+checks.log 및 parallel.log에서 URL 거부 4건, 상태와 진행률, 프로세스 종료, 스트림 분석, MP4 360p, MP3 192kbps, 다운로드 도중 취소와 임시 폴더 정리, 연결 실패 전달을 확인했다. 재시험에서 분석 5.73초, MP4 11.30초, MP3 10.39초였다. 동일 한글·이모지 파일명으로 원본 복사와 호환 변환 병렬 2건이 11.49초에 끝났다. 기록 저장·재조회·개별 삭제·전체 삭제 후 두 파일의 존재를 확인했다.
 
-| 지표 | alpha02 (동일 세션) | alpha03 | 변화 |
-|---|---:|---:|---:|
-| 시작 평균 | 478.42 ms | 467.04 ms | -2.38% |
-| 시작 중앙값 | 466.00 ms | 464.50 ms | -0.32% |
-| 시작 최소 / 최대 | 432.90 / 559.10 ms | 442.80 / 501.10 ms | 범위 축소 |
-| 대기 메모리 평균 | 190.06 MiB | 186.49 MiB | -1.88% |
-| 대기 메모리 중앙값 | 190.20 MiB | 186.66 MiB | -1.86% |
-| 대기 메모리 최소 / 최대 | 189.48 / 190.30 MiB | 186.15 / 186.75 MiB | 감소 |
-| 대기 CPU 평균 | 0.00% | 0.00% | 측정 구간 기준 동일 |
+## 메모리 이상 조사
 
-이전 보고서의 alpha02 기준 192.67 MiB 대비 alpha03 186.49 MiB는 3.21% 낮다. 이전 Electron 430.67 MiB 대비 약 56.7% 낮다. 이전 측정 세션과 비교한 값은 참고값이다.
+alpha03-validation/benchmark/alpha03-download.json 분석 5개 표본 평균 4211.19 MiB, 최대 5301.34 MiB. 당시 최대 표본에서 미디어 도구 합계는 101.72 MiB이고 나머지는 5199.62 MiB였다. 기존 AppMiB는 전체에서 미디어 도구만 뺀 값이었다. HashSet으로 PID 중복은 제거했지만 부모 PID 재사용 시 이전 프로세스의 자손까지 포함할 수 있고 CIM과 Get-Process의 시점이 달랐다. 당시 PID나 Private Bytes 기록이 없어 원인은 미해결이다.
 
-실제 영상 조회의 첫 샘플링 9개 평균은 296.04 MiB, CPU 2.63%였다. 실제 다운로드의 별도 8개 샘플 평균은 356.32 MiB, CPU 2.70%였다. 이전 alpha02 보고서의 조회 353.53 MiB 및 다운로드 381.56 MiB와 비교할 수 있으나 서로 다른 실행 세션 및 창 상태이므로 개선율을 확정하지 않는다. 두 번째 샘플링의 분석 구간은 4211.19 MiB라는 비정상적으로 큰 값이 포함되어 있어 비교에서 제외하고 원본을 보존했다. 원시 데이터는 `artifacts/alpha03-validation/benchmark/`의 JSON 파일에 있다.
+수정한 벤치마크는 같은 CIM 스냅샷에서 생성 시각으로 부모·자식을 확인한다. sample-media.ps1은 PID, 부모, 생성 시각, WorkingSetSize와 PrivatePageCount를 기록한다. 실제 이번 측정에서도 yt-dlp가 종료된 뒤 PID 26728이 다음 앱에 재사용됐다. 이는 과거 이상값의 원인을 입증하지는 않는다.
 
-## 기능 회귀
+active.json의 병렬 시험에서 프로세스 트리 최대 932.78 MiB, 앱 PID 2816 최대 WS/Private 239.22/138.68 MiB, 마지막 WS 238.21 MiB였다. 개별 yt-dlp 최대 94.32/79.53 MiB, Deno 253.99/247.27 MiB였다. FFmpeg와 FFprobe는 짧은 실행으로 이 표본에 잡히지 않았다. 분석 21표본 평균 360.54 MiB 및 CPU 1.98%, 다운로드 9표본 436.12 MiB 및 CPU 3.56%였다. 작업 후 자식은 종료됐지만 앱 WS는 초기 211.12 MiB보다 높았다. 화면 변경과 목록에 남은 작업도 포함한다. 분석 변경 시 썸네일 참조와 이전 행을 제거하며 작업별 토큰을 해제한다. 네이티브 이미지 캐시 회수와 장시간 누수 여부는 미확인이다.
 
-`MediaChecks` 실제 네트워크 테스트에서 NASA Goddard의 Earthrise 영상(55초, NASA 공개 자료)을 사용했다. 검사 결과는 `media-regression.log`에 보관했다.
+## 동일 세션 성능
 
-- 상태·진행률 일치, 외부 호스트·사용자정보 사칭 URL·플레이리스트·file URL 거부 통과.
-- yt-dlp, FFmpeg, FFprobe, Deno 실행 및 프로세스 취소 통과.
-- 실제 영상 분석 4.56초, 지원 품질 1080/720/360/144 확인.
-- MP4 360p 생성 9.46초, 1,606,863 bytes. MP3 192kbps 생성 8.71초, 1,318,509 bytes.
-- 실제 다운로드 취소 및 임시 디렉터리 정리, 네트워크 오류 전달 통과.
-- 실제 WinUI에서 최고 가용 MP4 다운로드 두 건 및 대기 작업 취소 확인.
+artifacts/alpha04/benchmark.json의 최초 측정에서는 alpha03 둘째 실행의 트리 WS 526.84 MiB와 루트 186.52 MiB가 달랐다. 백그라운드 회귀 검사와 시간이 겹친 초기 기록은 보존했다. 계측 수정 후 별도로 재측정한 final/benchmark.json에서는 매번 단일 프로세스였다. 시작은 창 제목 및 핸들 감지 기준이며 첫 렌더 완료 시간은 별도 측정하지 않았다.
 
-## 배포 파일
+| 각 5회 | alpha03 | alpha04 |
+|---|---:|---:|
+| 평균 시작 ms | 490.18 | 464.38 |
+| 중앙값 ms | 460.40 | 462.80 |
+| 최소~최대 ms | 450.10~620.50 | 451.00~481.50 |
+| 평균 대기 WS MiB | 186.74 | 191.52 |
+| 대기 CPU % | 0.00 | 0.00 |
 
-| 파일 | 값 |
-|---|---|
-| 실행 위치 | `artifacts/2.0.0-alpha03/Release-x64/MediaDownloader.WinUI.exe` |
-| EXE SHA-256 | `9A94C004DA84FA7E3AE04905CD6C1D6BE17395F057AC8F31EB4586D43DDD10C7` |
-| ZIP | `artifacts/Media-Downloader-WinUI-2.0.0-alpha03-x64.zip` |
-| ZIP 크기 | 239,830,485 bytes (228.72 MiB) |
-| ZIP SHA-256 | `F5402859DFB0A08AB008E716BA5C5B9C50CD2AD7AC15352A82684198CFE82BE6` |
-| ZIP 검증 | 523개 파일 항목별 SHA-256과 Release 폴더 비교 모두 일치 |
+대기 WS는 4.78 MiB 증가했다. 새 XAML 컨트롤과 기록 페이지도 시작 시 생성된다. 개별 컨트롤의 할당량은 미계측이다. 이전 기준 186.49 MiB 대비 2.70% 증가다. alpha03 첫 실행이 평균에 크게 영향을 주었고 중앙값 차이는 2.4ms다.
 
-압축 해제 후 `MediaDownloader.WinUI.exe` 실행. 포함된 실행 도구와 WinUI 런타임은 Release에서 실제 확인했다. GitHub Releases는 게시하지 않았다.
+NASA 동일 URL을 버전별로 2회 조회했다. alpha03-repeat.json의 PID 12764에서 분석 19표본 평균 313.09 MiB / CPU 2.07%, 트리 최대 582.77 MiB, 종료 전 앱 223.33 MiB였다. alpha04-repeat.json의 PID 18024에서 분석 17표본 평균 315.33 MiB / CPU 2.35%, 트리 최대 557.79 MiB, 종료 전 앱 226.26 MiB였다. 두 버전 모두 기존의 4 GiB 초과 현상이 재현되지 않았다.
 
-## 미검증 및 제한
+최종 Release의 1180×1250 좁은 창(narrow.png)에서 대기 취소 후 실패·취소 1건으로 전환되고 재시도 후 완료 1건으로 바뀌었다. EXE SHA-256은 `07D8B19487798DF479F61B3363C8FE52847B5A6C6CA979B73DBC447CE5955641`이다.
 
-100% 최대화의 실제 캡처, 다른 DPI·다중 모니터·별도 Windows PC, 극단적인 좁은 창, 대규모 목록의 장시간 스크롤/프레임 시간 계측, GPU 사용량 정량 분석, 4K60 HDR 다운로드, ZIP을 별도 PC에서 풀고 실행하는 검증은 남았다. 장시간 스트레스나 메모리 누수 검증은 이번 결과로 단정할 수 없다. 이번 범위에서 파일 변환, 태깅, 다중 URL, 영구 기록, 업데이트 및 설치기를 이식하지 않았다.
+## 검증 한계
+
+실제 영상은 1080p30 SDR까지 제공했다. 다운로드 권한이 확인된 4K60 HDR 원본이 없어 해당 출력과 FFprobe HDR 메타데이터 보존은 미검증이다. 같은 세션에서 두 버전의 다운로드 단계별 자원 사용량 직접 비교, 서로 다른 정상 영상의 일괄 처리, 대규모 기록과 목록 스크롤, 장시간 안정성, 네트워크 실패 직후 재시도, 3~4개 병렬 작업과 중지, 기록의 파일 실행 및 링크 복사, 별도 PC와 다중 DPI는 미검증이다. 테스트용 프로필은 MD_WINUI_TEST_PROFILE=1로 분리했다. GitHub Releases에는 게시하지 않았다.

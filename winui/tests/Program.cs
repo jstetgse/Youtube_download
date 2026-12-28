@@ -49,7 +49,7 @@ foreach (var format in new[] { "MP4", "MP3" })
 }
 using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token))
 {
-    var cancelProgress = new InlineProgress(p => { if (p.Phase == "다운로드 중" && p.Percent is > 0 and < 100) cancel.Cancel(); });
+    var cancelProgress = new InlineProgress(p => { if (p.Phase.EndsWith("다운로드 중") && p.Percent is > 0 and < 100) cancel.Cancel(); });
     try { await service.DownloadAsync(video, "MP4", 360, folder, cancelProgress, cancel.Token); throw new Exception("Download did not cancel"); }
     catch (OperationCanceledException) when (cancel.IsCancellationRequested)
     {
@@ -63,6 +63,21 @@ try
     throw new Exception("Expected network failure");
 }
 catch (IOException) { Console.WriteLine("PASS network failure surfaced"); }
+
+var sameName = "병렬 검증 🌙 " + Guid.NewGuid().ToString("N");
+watch.Restart();
+var outputs = await Task.WhenAll(new[] { false, true }.Select(compatible =>
+    service.DownloadAsync(video, "MP4", 360, folder, progress, deadline.Token, sameName, compatible)));
+if (outputs.Distinct().Count() != 2 || !outputs.All(File.Exists)) throw new Exception("Collision");
+Console.WriteLine($"PASS parallel, compatibility and Unicode collision {watch.Elapsed.TotalSeconds:F2}s");
+var store = new HistoryStore(Path.Combine(folder, sameName));
+store.Change(rows => rows.AddRange(outputs.Select(p => new SavedDownload(video.Title, video.Id, "MP4", 360, DateTimeOffset.Now, new FileInfo(p).Length, p))));
+if (store.Load().Count != 2) throw new Exception("History restore");
+store.Change(rows => rows.RemoveAt(0));
+if (store.Load().Count != 1) throw new Exception("Individual deletion");
+store.Change(rows => rows.Clear());
+if (store.Load().Count != 0 || !outputs.All(File.Exists)) throw new Exception("History deletion");
+Console.WriteLine("PASS history restoration and file preservation");
 
 sealed class InlineProgress(Action<MediaProgress> report) : IProgress<MediaProgress>
 {

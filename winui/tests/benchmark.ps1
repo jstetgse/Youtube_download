@@ -9,15 +9,17 @@ if($ElectronExe){
 }
 function Snapshot([int]$root) {
     $all=Get-CimInstance Win32_Process
+    $byId=@{}
+    foreach($entry in $all){$byId[[int]$entry.ProcessId]=$entry}
     $ids=[Collections.Generic.HashSet[int]]::new()
     [void]$ids.Add($root)
     do {
         $count=$ids.Count
-        foreach($process in $all){if($ids.Contains([int]$process.ParentProcessId)){[void]$ids.Add([int]$process.ProcessId)}}
+        foreach($process in $all){if($ids.Contains([int]$process.ParentProcessId) -and $process.CreationDate -ge $byId[[int]$process.ParentProcessId].CreationDate){[void]$ids.Add([int]$process.ProcessId)}}
     } while($ids.Count -gt $count)
-    $processes=Get-Process -Id @($ids) -ErrorAction SilentlyContinue
-    $rootProcess=$processes | Where-Object Id -EQ $root
-    [pscustomobject]@{WorkingMiB=[math]::Round(($processes | Measure-Object WorkingSet64 -Sum).Sum/1MB,2); RootMiB=[math]::Round($rootProcess.WorkingSet64/1MB,2); CPU=($processes | Measure-Object CPU -Sum).Sum; Count=$processes.Count}
+    $processes=$all | Where-Object {$ids.Contains([int]$_.ProcessId)}
+    $rootProcess=$processes | Where-Object ProcessId -EQ $root
+    [pscustomobject]@{WorkingMiB=[math]::Round(($processes | Measure-Object WorkingSetSize -Sum).Sum/1MB,2); RootMiB=[math]::Round($rootProcess.WorkingSetSize/1MB,2); CPU=(($processes | Measure-Object KernelModeTime -Sum).Sum + ($processes | Measure-Object UserModeTime -Sum).Sum)/1e7; Count=$processes.Count}
 }
 function Measure-App([string]$name,[string]$exe,[string]$arguments) {
     for($i=1;$i -le 5;$i++){
