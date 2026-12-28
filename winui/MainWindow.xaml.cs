@@ -31,7 +31,8 @@ public sealed partial class MainWindow : Window
         SetTitleBar(TitleRegion);
         SystemBackdrop = new MicaBackdrop();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "icon.ico"));
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1000, 720));
+        WindowDpi.SetInitialSize(this, 1000, 720);
+        WindowDpi.EnableDiagnostics(this, Root);
         AppWindow.Closing += (sender, e) =>
         {
             if (shuttingDown || active == null && analysisToken == null) return;

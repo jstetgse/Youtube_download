@@ -13,7 +13,8 @@
     <Platform>x64</Platform>
     <Platforms>x64</Platforms>
     <ApplicationIcon>icon.ico</ApplicationIcon>
-    <Version>2.0.0-alpha01</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>2.0.0-alpha02</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;tests/**;.nuget/**;.dotnet/**</DefaultItemExcludes>
@@ -22,6 +23,7 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
     <Content Include="icon.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="brand.svg" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="CopyCompiledWinUIResources" AfterTargets="Publish">
     <ItemGroup>

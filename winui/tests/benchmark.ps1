@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$WinUIExe,[Parameter(Mandatory)][string]$ElectronExe,[Parameter(Mandatory)][string]$OutputDirectory)
+param([Parameter(Mandatory)][string]$WinUIExe,[Parameter(Mandatory)][string]$ElectronExe,[Parameter(Mandatory)][string]$OutputDirectory,[string]$Alpha01Exe)
 $ErrorActionPreference='Stop'
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
@@ -44,6 +44,6 @@ function Measure-App([string]$name,[string]$exe,[string]$arguments) {
         }
     }
 }
-$results=@(Measure-App 'WinUI 3' $WinUIExe ''; Measure-App 'Electron' $ElectronExe ('--user-data-dir="'+$profile+'"'))
+$results=@(if($Alpha01Exe){Measure-App 'WinUI alpha01' $Alpha01Exe ''}; Measure-App $(if($Alpha01Exe){'WinUI alpha02'}else{'WinUI 3'}) $WinUIExe ''; Measure-App 'Electron' $ElectronExe ('--user-data-dir="'+$profile+'"'))
 $results | ConvertTo-Json | Set-Content (Join-Path $OutputDirectory 'benchmark.json') -Encoding utf8
 $results | Format-Table -AutoSize
