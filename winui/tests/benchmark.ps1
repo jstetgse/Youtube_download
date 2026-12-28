@@ -1,10 +1,12 @@
-param([Parameter(Mandatory)][string]$WinUIExe,[Parameter(Mandatory)][string]$ElectronExe,[Parameter(Mandatory)][string]$OutputDirectory,[string]$Alpha01Exe)
+param([Parameter(Mandatory)][string]$WinUIExe,[string]$ElectronExe,[Parameter(Mandatory)][string]$OutputDirectory,[string]$Alpha01Exe,[string]$BaselineExe,[string]$BaselineName='Baseline',[string]$WinUIName='WinUI 3')
 $ErrorActionPreference='Stop'
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
-$profile=Join-Path $OutputDirectory ('electron-profile-'+[guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force $profile | Out-Null
-@{settings=@{folder=$OutputDirectory;theme='system';checkAppUpdates=$false;autoUpdateYt=$false};history=@()} | ConvertTo-Json | Set-Content (Join-Path $profile 'settings.json') -Encoding utf8
+if($ElectronExe){
+    $profile=Join-Path $OutputDirectory ('electron-profile-'+[guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force $profile | Out-Null
+    @{settings=@{folder=$OutputDirectory;theme='system';checkAppUpdates=$false;autoUpdateYt=$false};history=@()} | ConvertTo-Json | Set-Content (Join-Path $profile 'settings.json') -Encoding utf8
+}
 function Snapshot([int]$root) {
     $all=Get-CimInstance Win32_Process
     $ids=[Collections.Generic.HashSet[int]]::new()
@@ -44,6 +46,11 @@ function Measure-App([string]$name,[string]$exe,[string]$arguments) {
         }
     }
 }
-$results=@(if($Alpha01Exe){Measure-App 'WinUI alpha01' $Alpha01Exe ''}; Measure-App $(if($Alpha01Exe){'WinUI alpha02'}else{'WinUI 3'}) $WinUIExe ''; Measure-App 'Electron' $ElectronExe ('--user-data-dir="'+$profile+'"'))
+$results=@(
+    if($Alpha01Exe){Measure-App 'WinUI alpha01' $Alpha01Exe ''}
+    if($BaselineExe){Measure-App $BaselineName $BaselineExe ''}
+    Measure-App $(if($Alpha01Exe -and $WinUIName -eq 'WinUI 3'){'WinUI alpha02'}else{$WinUIName}) $WinUIExe ''
+    if($ElectronExe){Measure-App 'Electron' $ElectronExe ('--user-data-dir="'+$profile+'"')}
+)
 $results | ConvertTo-Json | Set-Content (Join-Path $OutputDirectory 'benchmark.json') -Encoding utf8
 $results | Format-Table -AutoSize

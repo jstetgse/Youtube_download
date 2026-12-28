@@ -4,6 +4,20 @@ using System.Diagnostics;
 if (args.Length < 2) throw new ArgumentException("Usage: MediaChecks <tools directory> <output directory> [authorized URL]");
 var service = new MediaService(Path.GetFullPath(args[0]));
 var folder = Path.GetFullPath(args[1]);
+var display = new DownloadJob(new VideoInfo("0N8yvxCsrBk", "Queue display test", "NASA", 55, []), "MP4", 1080, folder);
+if (!display.CanCancel || display.IsInProgress || display.ProgressLabel.Length != 0) throw new Exception("Invalid waiting state");
+display.Report(new MediaProgress("다운로드 중", 45.25, "2 MiB/s", "4초"));
+if (display.Percent != 45.25 || display.ProgressLabel != $"{display.Percent:F1}%" || !display.IsInProgress || !display.Status.Contains("2 MiB/s")) throw new Exception("Progress display mismatch");
+display.Report(new MediaProgress("영상 및 음원 병합 중"));
+if (!display.Indeterminate || display.ProgressLabel.Length != 0) throw new Exception("Indeterminate progress displayed a stale percent");
+display.Finish("완료", "test.mp4", Path.Combine(folder,"test.mp4"));
+if (!display.IsCompleted || display.Percent != 100 || display.ProgressLabel != "100%" || display.CanCancel || !display.CanReveal) throw new Exception("Invalid completion state");
+var cancelled = new DownloadJob(display.Video, "MP3", 192, folder);
+cancelled.RequestCancel();
+if (cancelled.CanCancel || !cancelled.IsInProgress || !cancelled.Indeterminate) throw new Exception("Invalid cancellation request state");
+cancelled.Finish("취소됨");
+if (cancelled.IsInProgress || cancelled.CanReveal || cancelled.CanCancel) throw new Exception("Invalid cancelled state");
+Console.WriteLine("PASS queue display state and progress consistency");
 foreach (var input in new[] { "https://evil.example/watch?v=0N8yvxCsrBk", "https://youtube.com@evil.example/watch?v=0N8yvxCsrBk", "https://youtube.com/playlist?list=123", "file:///C:/test" })
 {
     try { MediaService.CanonicalId(input); throw new Exception("Invalid URL accepted: " + input); }

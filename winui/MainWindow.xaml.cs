@@ -15,6 +15,9 @@ public sealed partial class MainWindow : Window
     private readonly MediaService media = new(Path.Combine(AppContext.BaseDirectory, "tools"));
     private readonly Preferences preferences = StateStore.Load();
     private readonly ObservableCollection<DownloadJob> jobs = [];
+    private readonly ObservableCollection<DownloadJob> visibleJobs = [];
+    private string queueFilter = "all";
+    private bool syncingFilter;
     private VideoInfo? video;
     private DownloadJob? active;
     private CancellationTokenSource? jobToken;
@@ -39,17 +42,17 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             _ = ConfirmExit();
         };
-        JobsList.ItemsSource = jobs;
+        JobsList.ItemsSource = visibleJobs;
         ThemeBox.SelectedIndex = Math.Clamp(preferences.Theme, 0, 2);
         FormatBox.SelectedIndex = preferences.Format == "MP3" ? 1 : 0;
         UpdateQualities();
         ApplyTheme();
         Root.ActualThemeChanged += (_, _) => UpdateTitleBar();
-        Root.SizeChanged += (_, _) => UpdateContentWidth();
-        Nav.DisplayModeChanged += (_, _) => UpdateContentWidth();
         UpdateTitleBar();
         UpdateSettings();
         initializing = false;
+        UpdateQueue();
+        SetFilter("all");
         _ = CheckTools();
     }
 
@@ -67,8 +70,9 @@ public sealed partial class MainWindow : Window
             ToolVersions.Text = string.Join("\n", results);
             toolsReady = true;
             StatusBar.Text = "모든 도구 정상";
+            ToolStatusIcon.Glyph = "\uE73E";
         }
-        catch (Exception ex) { ToolVersions.Text = ex.Message; StatusBar.Text = "미디어 도구 오류"; }
+        catch (Exception ex) { ToolVersions.Text = ex.Message; StatusBar.Text = "미디어 도구 오류"; ToolStatusIcon.Glyph = "\uE783"; }
     }
 
     private void Navigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -76,20 +80,28 @@ public sealed partial class MainWindow : Window
         if (DownloadPage == null) return;
         string? tag = (args.SelectedItem as NavigationViewItem)?.Tag as string;
         DownloadPage.Visibility = tag == "download" ? Visibility.Visible : Visibility.Collapsed;
-        QueuePage.Visibility = tag == "queue" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
     }
     private void ContentSizeChanged(object sender, SizeChangedEventArgs e) => UpdateContentWidth();
     private void UpdateContentWidth()
     {
-        if (ContentStack == null || ContentScroll == null || Root.ActualWidth <= 0 || ContentScroll.ActualWidth <= 0) return;
-        var pane = Nav.DisplayMode == NavigationViewDisplayMode.Expanded && Nav.IsPaneOpen ? Nav.OpenPaneLength : Nav.CompactPaneLength;
-        var available = Math.Min(ContentScroll.ActualWidth, Math.Max(0, Root.ActualWidth - pane));
-        var width = Math.Min(1120, Math.Max(0, available - 12));
-        if (Math.Abs(ContentStack.Width - width) > 0.5 || double.IsNaN(ContentStack.Width)) ContentStack.Width = width;
+        if (DownloadPage == null || PageHost == null || CompactFilter == null || AboutContent == null || PageHost.ActualWidth <= 0) return;
+        var width = Math.Max(0, PageHost.ActualWidth - 36);
+        DownloadPage.Width = Math.Min(1320, width);
+        SettingsContent.Width = AboutContent.Width = Math.Min(800, Math.Max(0, PageHost.ActualWidth - 40));
+        ComposerScroll.MaxHeight = Math.Max(124, PageHost.ActualHeight - 200);
+
+        var compact = width < 720;
+        FormatColumn.Width = compact ? new GridLength(1, GridUnitType.Star) : new GridLength(140);
+        QualityColumn.Width = compact ? new GridLength(1, GridUnitType.Star) : new GridLength(160);
+        FolderColumn.Width = compact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        Grid.SetRow(FolderGrid, compact ? 1 : 0);
+        Grid.SetColumn(FolderGrid, compact ? 0 : 2);
+        Grid.SetColumnSpan(FolderGrid, compact ? 2 : 1);
+        FilterGrid.Visibility = width >= 550 ? Visibility.Visible : Visibility.Collapsed;
+        CompactFilter.Visibility = width >= 550 ? Visibility.Collapsed : Visibility.Visible;
     }
-    private void ShowQueue() => Nav.SelectedItem = Nav.MenuItems[1];
     private async void Paste(object sender, RoutedEventArgs e)
     {
         var data = Clipboard.GetContent();
@@ -187,11 +199,70 @@ public sealed partial class MainWindow : Window
     private void Enqueue(object sender, RoutedEventArgs e)
     {
         if (video == null || QualityBox.SelectedItem is not ComboBoxItem item || item.Tag is not int quality) return;
-        jobs.Add(new(video, preferences.Format, quality, preferences.Folder)); UpdateQueue(); ShowQueue();
+        var job = new DownloadJob(video, preferences.Format, quality, preferences.Folder);
+        jobs.Add(job);
+        if (!MatchesFilter(job)) SetFilter("all");
+        UpdateQueue();
         if (ReferenceEquals(sender, DownloadButton)) _ = ProcessQueue();
     }
     private void StartQueue(object sender, RoutedEventArgs e) => _ = ProcessQueue();
-    private void UpdateQueue() => QueueSummary.Text = $"전체 {jobs.Count} · 진행 중 {(active == null ? 0 : 1)} · 대기 {jobs.Count(j => j != active && j.Phase == "대기 중")} · 완료 {jobs.Count(j => j.Phase == "완료")}";
+    private bool MatchesFilter(DownloadJob job) => queueFilter switch
+    {
+        "active" => ReferenceEquals(job, active),
+        "waiting" => job != active && job.Phase == "대기 중",
+        "completed" => job.IsCompleted,
+        "failed" => job.Phase is "실패" or "취소됨",
+        _ => true
+    };
+    private void RefreshVisibleJobs()
+    {
+        var matching = jobs.Where(MatchesFilter).ToArray();
+        for (var index = visibleJobs.Count - 1; index >= 0; index--)
+            if (!MatchesFilter(visibleJobs[index])) visibleJobs.RemoveAt(index);
+        for (var index = 0; index < matching.Length; index++)
+            if (index >= visibleJobs.Count || !ReferenceEquals(visibleJobs[index], matching[index]))
+                visibleJobs.Insert(index, matching[index]);
+        EmptyState.Visibility = visibleJobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyTitle.Text = jobs.Count == 0 ? "등록된 다운로드가 없습니다" : "해당 상태의 작업이 없습니다";
+        EmptyMessage.Text = jobs.Count == 0 ? "YouTube 링크를 분석하고 다운로드를 추가하세요." : "다른 상태 필터를 선택하여 작업을 확인하세요.";
+        JobsList.Visibility = visibleJobs.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+    private IEnumerable<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton> FilterButtons =>
+        [AllFilter, ActiveFilter, WaitingFilter, CompletedFilter, FailedFilter];
+    private void SetFilter(string filter)
+    {
+        queueFilter = filter;
+        syncingFilter = true;
+        try
+        {
+            foreach (var button in FilterButtons) button.IsChecked = Equals(button.Tag, filter);
+            CompactFilter.SelectedItem = CompactFilter.Items.OfType<ComboBoxItem>().First(item => Equals(item.Tag, filter));
+        }
+        finally { syncingFilter = false; }
+        RefreshVisibleJobs();
+    }
+    private void FilterClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is Microsoft.UI.Xaml.Controls.Primitives.ToggleButton button && button.Tag is string filter) SetFilter(filter);
+    }
+    private void CompactFilterChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!initializing && !syncingFilter && CompactFilter.SelectedItem is ComboBoxItem item && item.Tag is string filter) SetFilter(filter);
+    }
+    private void UpdateQueue()
+    {
+        var waiting = jobs.Count(job => job != active && job.Phase == "대기 중");
+        var completed = jobs.Count(job => job.IsCompleted);
+        var failed = jobs.Count(job => job.Phase is "실패" or "취소됨");
+        var labels = new[] { $"전체 {jobs.Count}", $"진행 중 {(active == null ? 0 : 1)}", $"대기 {waiting}", $"완료 {completed}", $"실패·취소 {failed}" };
+        var index = 0;
+        foreach (var button in FilterButtons) button.Content = labels[index++];
+        index = 0;
+        foreach (var item in CompactFilter.Items.OfType<ComboBoxItem>()) item.Content = labels[index++];
+        StartQueueButton.IsEnabled = !running && waiting > 0;
+        QueueStatus.Text = active != null ? "대기열 실행 중  ·  동시 작업 1개" : waiting > 0 ? $"대기 중 {waiting}개" : "대기열 준비";
+        RefreshVisibleJobs();
+    }
     private async Task ProcessQueue()
     {
         if (running || shuttingDown) return;
@@ -200,7 +271,8 @@ public sealed partial class MainWindow : Window
         {
             while (!shuttingDown && jobs.FirstOrDefault(j => j.Phase == "대기 중") is { } job)
             {
-                active = job; using var token = new CancellationTokenSource(); jobToken = token; UpdateQueue();
+                active = job; using var token = new CancellationTokenSource(); jobToken = token;
+                job.Report(new MediaProgress("준비 중")); UpdateQueue();
                 var progress = new Progress<MediaProgress>(value => { if (active == job && job.CanCancel) job.Report(value); });
                 try { var path = await media.DownloadAsync(job.Video, job.Format, job.Quality, job.Folder, progress, token.Token); job.Finish("완료", Path.GetFileName(path), path); }
                 catch (OperationCanceledException) { job.Finish(token.IsCancellationRequested ? "취소됨" : "실패", token.IsCancellationRequested ? null : "시간 제한 초과"); }
@@ -208,12 +280,12 @@ public sealed partial class MainWindow : Window
                 finally { active = null; jobToken = null; UpdateQueue(); }
             }
         }
-        finally { running = false; }
+        finally { running = false; UpdateQueue(); }
     }
     private void CancelJob(object sender, RoutedEventArgs e)
     {
         if ((sender as Button)?.Tag is not DownloadJob job || !job.CanCancel) return;
-        if (job == active) jobToken?.Cancel(); else job.Finish("취소됨");
+        if (job == active) { job.RequestCancel(); jobToken?.Cancel(); } else job.Finish("취소됨");
         UpdateQueue();
     }
     private void RevealJob(object sender, RoutedEventArgs e)

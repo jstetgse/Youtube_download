@@ -8,16 +8,19 @@
         <ResourceDictionary x:Key="Light">
           <Color x:Key="BrandAccentColor">#394AA5</Color>
           <SolidColorBrush x:Key="BrandAccentBrush" Color="{ThemeResource BrandAccentColor}"/>
-          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="White"/>
+          <Color x:Key="BrandAccentForegroundColor">White</Color>
+          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="{ThemeResource BrandAccentForegroundColor}"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
           <Color x:Key="BrandAccentColor">#AAB8FF</Color>
           <SolidColorBrush x:Key="BrandAccentBrush" Color="{ThemeResource BrandAccentColor}"/>
-          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="#171A2F"/>
+          <Color x:Key="BrandAccentForegroundColor">#171A2F</Color>
+          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="{ThemeResource BrandAccentForegroundColor}"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
           <Color x:Key="BrandAccentColor">#FFFF00</Color>
           <SolidColorBrush x:Key="BrandAccentBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+          <Color x:Key="BrandAccentForegroundColor">Black</Color>
           <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
