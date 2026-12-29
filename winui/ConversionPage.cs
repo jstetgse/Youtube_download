@@ -47,6 +47,8 @@ public sealed partial class MainWindow
         if (show && converter == null)
         {
             ConvertPage.SizeChanged += (_, e) => ConvertScroll.MaxHeight = Math.Clamp(e.NewSize.Height - 230, 145, 470);
+            ConvertPage.AddHandler(UIElement.DragOverEvent, new DragEventHandler(ConvertOver), true);
+            ConvertPage.AddHandler(UIElement.DropEvent, new DragEventHandler(ConvertDrop), true);
             ConvertList.ItemsSource = conversions;
             Destination.Text = preferences.Folder;
             BitrateBox.ItemsSource = new[]{"128 kbps","192 kbps","256 kbps","320 kbps"};
@@ -122,12 +124,23 @@ public sealed partial class MainWindow
     }
     void ConvertOver(object sender,DragEventArgs e)
     {
-        if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy;
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.Handled = true;
+        }
     }
     async void ConvertDrop(object sender,DragEventArgs e)
     {
-        try { if (e.DataView.Contains(StandardDataFormats.StorageItems)) await AddInputs((await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>()); }
-        catch(Exception ex) { Error(ex.Message); }
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.Handled = true;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        var deferral = e.GetDeferral();
+        IReadOnlyList<IStorageItem> items;
+        try { items = await e.DataView.GetStorageItemsAsync(); }
+        catch(Exception ex) { Error(ex.Message); return; }
+        finally { deferral.Complete(); }
+        await AddInputs(items.OfType<StorageFile>());
     }
     async Task AddInputs(IEnumerable<StorageFile> files)
     {

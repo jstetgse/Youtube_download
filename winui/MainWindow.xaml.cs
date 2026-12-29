@@ -23,7 +23,7 @@ public sealed partial class MainWindow : Window
 
     private CancellationTokenSource? analysisToken;
     private bool initializing = true;
-    private bool shuttingDown;
+    private bool shuttingDown, exitDialog;
     private bool running;
     private bool toolsReady;
     private readonly PendingStore pending = new(StateStore.DirectoryPath);
@@ -82,6 +82,7 @@ public sealed partial class MainWindow : Window
         JobsList.ItemsSource = visibleJobs;
         try
         {
+            try { TemporaryLease.Recover(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             foreach (var restored in pending.Load()) jobs.Add(restored);
             ownsQueue = true;
         }
@@ -409,9 +410,12 @@ public sealed partial class MainWindow : Window
     }
     private async Task ConfirmExit()
     {
-        if (shuttingDown) return;
+        if (shuttingDown || exitDialog) return;
         var dialog = new ContentDialog { Title = "작업을 취소하고 종료할까요?", Content = "진행 중인 작업의 임시 파일을 정리합니다.", PrimaryButtonText = "종료", CloseButtonText = "계속 작업", XamlRoot = Root.XamlRoot };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        exitDialog = true;
+        try { if (await dialog.ShowAsync() != ContentDialogResult.Primary) return; }
+        catch (System.Runtime.InteropServices.COMException) { return; }
+        finally { exitDialog = false; }
         StoreQueue();
         shuttingDown = true;
         conversionLifetime.Cancel();

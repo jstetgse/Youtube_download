@@ -96,6 +96,7 @@ public sealed class Conversion(MediaService media)
             options.Mp3 ? (long)(input.Seconds*options.Quality*125) : input.Bytes);
         var ext = options.Mp3 ? ".mp3" : ".mp4";
         var temp = Path.Combine(options.Folder,$".md-convert-{Guid.NewGuid():N}{ext}");
+        using var lease = new TemporaryLease(temp);
         async Task Encode(string encoder,string stage)
         {
             double seconds = 0, speed = 0;

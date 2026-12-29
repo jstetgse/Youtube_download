@@ -202,6 +202,7 @@ public static class Music
         timeout.CancelAfter(TimeSpan.FromSeconds(18));
         var ct = timeout.Token;
         var tags = new Song();
+        string service = "";
         byte[]? image = null;
         try
         {
@@ -218,7 +219,9 @@ public static class Music
                 }
             }
         }
-        catch (Exception) when (!token.IsCancellationRequested) { }
+        catch (HttpRequestException ex) { service = ex.StatusCode is {} code ? $"음악 서비스 오류 HTTP {(int)code} · " : "음악 서비스 연결 실패 · "; }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { service = "음악 조회 시간 초과 · "; }
+        catch (Exception) when (!token.IsCancellationRequested) { service = "음악 정보 처리 오류 · "; }
         try
         {
             token.ThrowIfCancellationRequested();
@@ -238,6 +241,6 @@ public static class Music
         token.ThrowIfCancellationRequested();
         if (image != null || tags != new Song())
             await Task.Run(() => Save(path, tags == new Song() ? Read(path).Tags : tags, image, image != null, token), token);
-        return (auto ? tags == new Song() ? "태그 미확정 " : "태그 적용 " : "") + (art > 0 ? image == null ? "커버 없음" : "커버 적용" : "");
+        return service + (auto ? tags == new Song() ? (service.Length == 0 ? "일치하는 곡 미확정 " : "태그 생략 ") : "태그 적용 " : "") + (art > 0 ? image == null ? "커버 없음" : "커버 적용" : "");
     }
 }

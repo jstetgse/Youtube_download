@@ -51,6 +51,7 @@ public sealed class MediaService
         if (directory != null) start.WorkingDirectory = directory;
         foreach (var arg in args) start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new IOException("도구를 시작할 수 없습니다.");
+        ChildLifetime.Attach(process);
         using var registration = token.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } });
         var stderr = new StringBuilder();
         var stdout = new StringBuilder();
@@ -117,6 +118,7 @@ public sealed class MediaService
         var drive = new DriveInfo(Path.GetPathRoot(folder)!);
         CheckSpace(drive.AvailableFreeSpace, format == "MP3" ? (long)(info.Duration * quality * 125) : 0);
         var work = Path.Combine(folder, ".md-winui-" + Guid.NewGuid().ToString("N"));
+        using var lease = new TemporaryLease(work);
         Directory.CreateDirectory(work);
         try
         {
@@ -203,7 +205,7 @@ public sealed class MediaService
             }
             details?.Invoke(actual,note);
             ct.ThrowIfCancellationRequested();
-            var stem = string.Concat((string.IsNullOrWhiteSpace(customName) ? info.Title : customName).Select(c => Path.GetInvalidFileNameChars().Contains(c) || char.IsControl(c) ? '_' : c)).Trim(' ', '.');
+            var stem = string.Concat((string.IsNullOrWhiteSpace(customName) ? current.Title : customName).Select(c => Path.GetInvalidFileNameChars().Contains(c) || char.IsControl(c) ? '_' : c)).Trim(' ', '.');
             if (stem.Length > 100) stem = stem[..100];
             stem = stem.TrimEnd(' ', '.');
             if (stem.Length > 0 && char.IsHighSurrogate(stem[^1])) stem = stem[..^1];

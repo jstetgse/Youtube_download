@@ -19,7 +19,7 @@ function Snapshot([int]$root) {
     } while($ids.Count -gt $count)
     $processes=$all | Where-Object {$ids.Contains([int]$_.ProcessId)}
     $rootProcess=$processes | Where-Object ProcessId -EQ $root
-    [pscustomobject]@{WorkingMiB=[math]::Round(($processes | Measure-Object WorkingSetSize -Sum).Sum/1MB,2); RootMiB=[math]::Round($rootProcess.WorkingSetSize/1MB,2); CPU=(($processes | Measure-Object KernelModeTime -Sum).Sum + ($processes | Measure-Object UserModeTime -Sum).Sum)/1e7; Count=$processes.Count}
+    [pscustomobject]@{WorkingMiB=[math]::Round(($processes | Measure-Object WorkingSetSize -Sum).Sum/1MB,2); PrivateMiB=[math]::Round(($processes | Measure-Object PrivatePageCount -Sum).Sum/1MB,2); RootMiB=[math]::Round($rootProcess.WorkingSetSize/1MB,2); CPU=(($processes | Measure-Object KernelModeTime -Sum).Sum + ($processes | Measure-Object UserModeTime -Sum).Sum)/1e7; Count=$processes.Count}
 }
 function Measure-App([string]$name,[string]$exe,[string]$arguments) {
     for($i=1;$i -le $Runs;$i++){
@@ -42,7 +42,7 @@ function Measure-App([string]$name,[string]$exe,[string]$arguments) {
             Start-Sleep -Milliseconds 1200
             $last=Snapshot $process.Id
             $sample.Stop()
-            [pscustomobject]@{App=$name;Run=$i;StartMs=[math]::Round($elapsed,1);WorkingMiB=$last.WorkingMiB;RootMiB=$last.RootMiB;Processes=$last.Count;IdleCpuPercent=[math]::Round([math]::Max(0.0,([double]$last.CPU-[double]$first.CPU))/$sample.Elapsed.TotalSeconds/[Environment]::ProcessorCount*100,3)}
+            [pscustomobject]@{App=$name;Run=$i;StartMs=[math]::Round($elapsed,1);WorkingMiB=$last.WorkingMiB;PrivateMiB=$last.PrivateMiB;RootMiB=$last.RootMiB;Processes=$last.Count;IdleCpuPercent=[math]::Round([math]::Max(0.0,([double]$last.CPU-[double]$first.CPU))/$sample.Elapsed.TotalSeconds/[Environment]::ProcessorCount*100,3)}
         } finally {
             if(!$process.HasExited){[void]$process.CloseMainWindow();if(!$process.WaitForExit(5000)){$process.Kill($true);$process.WaitForExit()}}
         }

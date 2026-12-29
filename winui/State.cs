@@ -18,7 +18,7 @@ public sealed class Preferences
 
 public static class StateStore
 {
-    public static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("MD_WINUI_TEST_PROFILE") == "1" ? "MediaDownloader.WinUI.Experimental.Tests06" : "MediaDownloader.WinUI.Experimental");
+    public static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("MD_WINUI_TEST_PROFILE") == "1" ? "MediaDownloader.WinUI.Experimental.TestsBeta01" : "MediaDownloader.WinUI.Experimental");
     private static readonly string SettingsPath = Path.Combine(DirectoryPath, "settings.json");
     public static Preferences Load()
     {
@@ -85,11 +85,12 @@ public sealed class DownloadJob(VideoInfo video, string format, int quality, str
 
 public sealed record SavedDownload(string Title, string Id, string Format, int Quality, DateTimeOffset Date, long Bytes, string FilePath)
 {
-    public string Url => "https://www.youtube.com/watch?v=" + Id;
-    public Uri ThumbnailUri => new($"https://i.ytimg.com/vi/{Id}/hqdefault.jpg");
+    public bool HasVideoLink => !string.IsNullOrEmpty(Id);
+    public string Url => HasVideoLink ? "https://www.youtube.com/watch?v=" + Id : "";
+    public Uri? ThumbnailUri => HasVideoLink ? new($"https://i.ytimg.com/vi/{Id}/hqdefault.jpg") : null;
     public bool Editable => Format == "MP3";
     public string Actual { get; init; } = "";
-    public string Summary => $"{Date.LocalDateTime:g} · {Format} · {(Quality == 0 ? "최고 가용" : Quality + (Format == "MP3" ? " kbps" : "p"))} · {Bytes:N0} B · {Actual}";
+    public string Summary => $"{Date.LocalDateTime:g} · {Format} · {(!HasVideoLink ? "이전 기록" : Quality == 0 ? "최고 가용" : Quality + (Format == "MP3" ? " kbps" : "p"))} · {Bytes:N0} B · {Actual}";
     public string Location => File.Exists(FilePath) ? FilePath : "파일 없음 · " + FilePath;
 }
 

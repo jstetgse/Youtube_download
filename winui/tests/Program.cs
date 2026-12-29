@@ -13,7 +13,7 @@ if (args.Length == 6 && args[2] == "automatic")
     if (matches.Count == 1)
     {
         Console.WriteLine(matches[0].Song);
-        Console.WriteLine($"Cover bytes {(await Music.Archive(matches[0].Id,timeout.Token)).Length}");
+        if(matches[0].Id.Length>0) Console.WriteLine($"Cover bytes {(await Music.Archive(matches[0].Id,timeout.Token)).Length}");
     }
     return;
 }
@@ -72,6 +72,7 @@ if (args.Length < 3) return;
 if (args[2] == "convert")
 {
     await ConversionChecks.Run(service,folder);
+    if (args.Contains("--beta")) await BetaChecks.Run(folder,service);
     return;
 }
 if (args[2] == "compare-cover")
