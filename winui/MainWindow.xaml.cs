@@ -75,7 +75,7 @@ public sealed partial class MainWindow : Window
         WindowDpi.EnableDiagnostics(this, Root);
         AppWindow.Closing += (sender, e) =>
         {
-            if (shuttingDown || active.Count == 0 && analysisToken == null) return;
+            if (shuttingDown || active.Count == 0 && analysisToken == null && !Converting) return;
             e.Cancel = true;
             _ = ConfirmExit();
         };
@@ -86,7 +86,7 @@ public sealed partial class MainWindow : Window
             ownsQueue = true;
         }
         catch (Exception ex) { Error("이 창은 대기열 복원 및 저장을 사용할 수 없습니다. " + ex.Message); }
-        Closed += (_,_) => pending.Dispose();
+        Closed += (_,_) => { conversionLifetime.Cancel(); pending.Dispose(); };
         AutoTags.IsOn = preferences.AutoTags;
         ArtMode.SelectedIndex = Math.Clamp(preferences.Artwork,0,2);
         preferences.Parallelism = Math.Clamp(preferences.Parallelism, 1, 4);
@@ -127,6 +127,7 @@ public sealed partial class MainWindow : Window
     {
         if (DownloadPage == null) return;
         string? tag = (args.SelectedItem as NavigationViewItem)?.Tag as string;
+        ShowConverter(tag == "convert");
         DownloadPage.Visibility = tag == "download" ? Visibility.Visible : Visibility.Collapsed;
         HistoryPage.Visibility = tag == "history" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "history") ReadHistory();
@@ -413,9 +414,10 @@ public sealed partial class MainWindow : Window
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         StoreQueue();
         shuttingDown = true;
+        conversionLifetime.Cancel();
         foreach (var token in active.Values.ToArray()) token.Cancel();
         analysisToken?.Cancel();
-        while (active.Count != 0 || analysisToken != null) await Task.Delay(50);
+        while (active.Count != 0 || analysisToken != null || Converting) await Task.Delay(50);
         Close();
     }
 }

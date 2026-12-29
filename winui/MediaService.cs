@@ -58,7 +58,7 @@ public sealed class MediaService
         {
             while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
-                if (progress != null && line.StartsWith("MDPROGRESS|")) progress(line);
+                if (progress != null && (line.StartsWith("MDPROGRESS|") || name == "ffmpeg" && reader == process.StandardOutput)) progress(line);
                 else if (buffer.Length < 32_000_000) buffer.AppendLine(line);
             }
         }

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$WinUIExe,[string]$ElectronExe,[Parameter(Mandatory)][string]$OutputDirectory,[string]$Alpha01Exe,[string]$BaselineExe,[string]$BaselineName='Baseline',[string]$WinUIName='WinUI 3')
+param([ValidateRange(1,100)][int]$Runs=5,[Parameter(Mandatory)][string]$WinUIExe,[string]$ElectronExe,[Parameter(Mandatory)][string]$OutputDirectory,[string]$Alpha01Exe,[string]$BaselineExe,[string]$BaselineName='Baseline',[string]$WinUIName='WinUI 3')
 $ErrorActionPreference='Stop'
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
@@ -22,7 +22,7 @@ function Snapshot([int]$root) {
     [pscustomobject]@{WorkingMiB=[math]::Round(($processes | Measure-Object WorkingSetSize -Sum).Sum/1MB,2); RootMiB=[math]::Round($rootProcess.WorkingSetSize/1MB,2); CPU=(($processes | Measure-Object KernelModeTime -Sum).Sum + ($processes | Measure-Object UserModeTime -Sum).Sum)/1e7; Count=$processes.Count}
 }
 function Measure-App([string]$name,[string]$exe,[string]$arguments) {
-    for($i=1;$i -le 5;$i++){
+    for($i=1;$i -le $Runs;$i++){
         $timer=[Diagnostics.Stopwatch]::StartNew()
         $process=if($arguments){Start-Process -FilePath $exe -ArgumentList $arguments -PassThru}else{Start-Process -FilePath $exe -PassThru}
         try {

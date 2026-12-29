@@ -20,7 +20,7 @@
     </Grid>
     <NavigationView x:Name="Nav" Grid.Row="1" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" OpenPaneLength="190" CompactPaneLength="48" PaneDisplayMode="Auto" ExpandedModeThresholdWidth="920" CompactModeThresholdWidth="0" SelectionChanged="Navigate">
       <NavigationView.Resources><SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="{ThemeResource BrandAccentColor}"/></NavigationView.Resources>
-      <NavigationView.MenuItems><NavigationViewItem Content="다운로드 관리자" Tag="download" Icon="Download" IsSelected="True"/><NavigationViewItem Content="다운로드 기록" Tag="history" Icon="Clock"/></NavigationView.MenuItems>
+      <NavigationView.MenuItems><NavigationViewItem Content="다운로드 관리자" Tag="download" Icon="Download" IsSelected="True"/><NavigationViewItem Content="파일 변환" Icon="Switch" Tag="convert"/><NavigationViewItem Content="다운로드 기록" Tag="history" Icon="Clock"/></NavigationView.MenuItems>
       <NavigationView.FooterMenuItems>
         <NavigationViewItem Content="설정" Tag="settings" Icon="Setting"/>
         <NavigationViewItem Content="프로그램 정보" Tag="about" Icon="Help"/>
@@ -157,6 +157,74 @@
             </Grid>
           </Border>
         </Grid>
+        <Grid x:Name="ConvertPage" Visibility="Collapsed" Margin="18,18,18,12" RowSpacing="12" MaxWidth="1320" AllowDrop="True" DragOver="ConvertOver" Drop="ConvertDrop">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+          <Grid>
+            <TextBlock Text="파일 변환" Style="{StaticResource TitleTextBlockStyle}"/>
+            <Button HorizontalAlignment="Right" Click="PickInputs" AutomationProperties.Name="파일 추가"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE710;" FontSize="14"/><TextBlock Text="파일 추가"/></StackPanel></Button>
+          </Grid>
+          <ScrollViewer x:Name="ConvertScroll" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" MaxHeight="325">
+            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+              <StackPanel Spacing="10">
+                <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+                  <ComboBox x:Name="TargetBox" Header="출력 형식" HorizontalAlignment="Stretch" SelectionChanged="ConvertChanged"><ComboBoxItem Content="MP4"/><ComboBoxItem Content="MP3"/></ComboBox>
+                  <ComboBox x:Name="EncodingBox" Grid.Column="1" Header="처리 방식" HorizontalAlignment="Stretch" SelectionChanged="ConvertChanged">
+                    <ComboBoxItem Content="원본 영상 복사"/><ComboBoxItem Content="H.264 호환성 변환"/>
+                  </ComboBox>
+                  <ComboBox x:Name="BitrateBox" Grid.Column="1" Header="음질" Visibility="Collapsed" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBox x:Name="Destination" Header="저장 위치" IsReadOnly="True"/>
+                  <Button Grid.Column="1" Content="변경" VerticalAlignment="Bottom" Click="PickDestination"/>
+                </Grid>
+                <Expander x:Name="ConversionSettings" Header="고급 변환 설정" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Expanding="RevealOptions">
+                  <StackPanel Spacing="8">
+                    <Grid ColumnSpacing="10"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                      <ComboBox x:Name="HeightBox" Header="해상도" HorizontalAlignment="Stretch"/>
+                      <ComboBox x:Name="FrameBox" Header="프레임 속도" Grid.Column="1" HorizontalAlignment="Stretch"/>
+                    </Grid>
+                    <Grid ColumnSpacing="10"><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                      <ComboBox x:Name="EncoderBox" Header="H.264 인코더" HorizontalAlignment="Stretch" SelectionChanged="ConvertChanged"/>
+                      <ComboBox x:Name="CrfBox" Header="CPU 품질" Grid.Column="1" HorizontalAlignment="Stretch"/>
+                    </Grid>
+                    <CheckBox x:Name="FallbackBox" Content="GPU 실패 시 CPU로 다시 시도"/>
+                    <TextBlock x:Name="GpuStatus" TextWrapping="Wrap" FontSize="12"/>
+                    <TextBlock Text="해상도는 원본을 넘지 않습니다. HDR 영상은 H.264 변환 시 SDR로 저장됩니다." TextWrapping="Wrap" FontSize="12"/>
+                  </StackPanel>
+                </Expander>
+              </StackPanel>
+            </Border>
+          </ScrollViewer>
+          <Grid Grid.Row="2" ColumnSpacing="6">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="ConvertSummary" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            <Button Grid.Column="1" Content="전체 취소" Click="CancelConversions" x:Name="StopConversions"/>
+            <Button Grid.Column="2" Content="변환 시작" Click="BeginConversions" x:Name="StartConversions" Style="{StaticResource BrandButtonStyle}"/>
+          </Grid>
+          <ListView x:Name="ConvertList" Grid.Row="3" SelectionMode="None" HorizontalContentAlignment="Stretch">
+            <ListView.ItemTemplate><DataTemplate>
+              <StackPanel Padding="6,10" Spacing="6">
+                <Grid ColumnSpacing="6"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" ToolTipService.ToolTip="{Binding Path}"/>
+                    <TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" ToolTipService.ToolTip="{Binding Detail}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Button Content="열기" Tag="{Binding}" Click="OpenOutput" Visibility="{Binding Done, Converter={StaticResource BooleanVisibility}}"/>
+                    <Button Content="폴더" Tag="{Binding}" Click="OutputFolder" Visibility="{Binding Done, Converter={StaticResource BooleanVisibility}}"/>
+                    <Button Tag="{Binding}" Click="ConversionAction" Content="{Binding Action}"/>
+                  </StackPanel>
+                </Grid>
+                <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Status}" FontSize="12"/>
+                <ProgressBar Value="{Binding Percent}" IsIndeterminate="{Binding Busy}" Foreground="{ThemeResource BrandAccentBrush}"/>
+              </StackPanel>
+            </DataTemplate></ListView.ItemTemplate>
+          </ListView>
+          <StackPanel Grid.Row="3" x:Name="DropHint" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" IsHitTestVisible="False">
+            <FontIcon Glyph="&#xE8B7;" FontSize="30" Foreground="{ThemeResource BrandAccentBrush}"/>
+            <TextBlock Text="여기에 영상이나 오디오 파일을 놓으세요" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          </StackPanel>
+        </Grid>
         <Grid x:Name="HistoryPage" Visibility="Collapsed" Padding="20" RowSpacing="12">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
           <Grid><TextBlock Text="다운로드 기록" Style="{StaticResource TitleTextBlockStyle}"/><Button HorizontalAlignment="Right" Content="MP3 열어 편집" Click="PickMusic"/></Grid>
@@ -196,7 +264,7 @@
         </ScrollViewer>
         <ScrollViewer x:Name="AboutPage" Visibility="Collapsed" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Center">
           <StackPanel x:Name="AboutContent" Margin="20" Spacing="12" MaxWidth="800">
-            <TextBlock Text="프로그램 정보" Style="{StaticResource TitleTextBlockStyle}"/><TextBlock Text="Media Downloader" FontSize="22" FontWeight="SemiBold"/><TextBlock Text="2.0.0-alpha05 · WinUI 3 Experimental" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Text="프로그램 정보" Style="{StaticResource TitleTextBlockStyle}"/><TextBlock Text="Media Downloader" FontSize="22" FontWeight="SemiBold"/><TextBlock Text="2.0.0-alpha06 · WinUI 3 Experimental" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             <TextBlock Text="Windows 네이티브 실험판입니다. 기존 프로그램의 설정과 독립적으로 동작합니다." TextWrapping="Wrap"/>
             <TextBlock x:Name="ToolVersions" TextWrapping="Wrap" FontFamily="Consolas"/>
           </StackPanel>

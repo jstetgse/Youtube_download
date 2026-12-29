@@ -18,7 +18,7 @@ public sealed class Preferences
 
 public static class StateStore
 {
-    public static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("MD_WINUI_TEST_PROFILE") == "1" ? "MediaDownloader.WinUI.Experimental.Tests05" : "MediaDownloader.WinUI.Experimental");
+    public static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("MD_WINUI_TEST_PROFILE") == "1" ? "MediaDownloader.WinUI.Experimental.Tests06" : "MediaDownloader.WinUI.Experimental");
     private static readonly string SettingsPath = Path.Combine(DirectoryPath, "settings.json");
     public static Preferences Load()
     {
