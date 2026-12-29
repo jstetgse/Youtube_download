@@ -2,8 +2,8 @@ param([string]$Dotnet='dotnet',[Parameter(Mandatory)][string]$ToolsDirectory)
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
 $tools=[IO.Path]::GetFullPath($ToolsDirectory)
-$release=Join-Path $root 'artifacts/2.0.0-alpha04/Release-x64'
-$zip=Join-Path $root 'artifacts/Media-Downloader-WinUI-2.0.0-alpha04-x64.zip'
+$release=Join-Path $root 'artifacts/2.0.0-alpha05/Release-x64'
+$zip=Join-Path $root 'artifacts/Media-Downloader-WinUI-2.0.0-alpha05-x64.zip'
 $env:NUGET_PACKAGES=Join-Path $root '.nuget'
 $env:DOTNET_CLI_HOME=Join-Path $root '.dotnet'
 foreach($name in 'yt-dlp','ffmpeg','ffprobe','deno'){
@@ -18,5 +18,6 @@ foreach($name in 'yt-dlp','ffmpeg','ffprobe','deno'){Copy-Item -LiteralPath (Joi
 New-Item -ItemType Directory -Force (Join-Path $release 'notices') | Out-Null
 Copy-Item (Join-Path $root '../desktop/notices/bundled/*') (Join-Path $release 'notices') -Recurse -Force
 Copy-Item (Join-Path $root 'README.md') $release -Force
+Copy-Item (Join-Path $root 'TagLibSharp-LICENSE.txt') (Join-Path $release 'notices') -Force
 Compress-Archive -Path (Join-Path $release '*') -DestinationPath $zip -CompressionLevel Optimal -Force
 Get-FileHash -Algorithm SHA256 -LiteralPath $zip

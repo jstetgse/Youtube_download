@@ -35,17 +35,67 @@ using (var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300))
     try { await service.RunAsync("deno", ["eval", "setInterval(() => {}, 1000)"], timeout.Token); throw new Exception("Process did not cancel"); }
     catch (OperationCanceledException) { Console.WriteLine("PASS process cancellation"); }
 }
+try { MediaService.CheckSpace(1024, 0); throw new Exception("Space check failed"); }
+catch (IOException) { Console.WriteLine("PASS low disk"); }
+var pendingFolder = Path.Combine(folder, Guid.NewGuid().ToString());
+using (var queue = new PendingStore(pendingFolder))
+{
+    queue.Load();
+    queue.Save([new DownloadJob(display.Video, "MP3", 320, folder), display]);
+    File.WriteAllText(Path.Combine(pendingFolder,"pending.json"), "{");
+}
+using (var recovered = new PendingStore(pendingFolder))
+{
+    var restored = recovered.Load();
+    if (restored.Length != 2 || restored[0].Quality != 320 || !restored.All(x => x.Waiting)) throw new Exception("Queue");
+    Console.WriteLine("PASS damaged pending recovery and order");
+}
 if (args.Length < 3) return;
+if (args[2] == "compare-cover")
+{
+    var actual = Music.Read(args[3]).Cover ?? throw new Exception("Missing cover");
+    var sourceBytes = await File.ReadAllBytesAsync(args[4]);
+    var center = await Cover.Render(sourceBytes, 3, 1.5, .5, .5);
+    if (!actual.SequenceEqual(center.Bytes)) throw new Exception("175% crop mismatch");
+    Console.WriteLine($"PASS 175% native crop at {center.X},{center.Y} {center.Width}×{center.Height} {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(actual))}");
+    return;
+}
+if (args[2] == "metadata")
+{
+    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+    var editions = await Music.Search(args[3],args[4],0,false,limit.Token);
+    Console.WriteLine($"MusicBrainz results {editions.Count}");
+    if (editions.Count > 0) Console.WriteLine(await Music.Details(editions[0],limit.Token));
+    return;
+}
 using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
 var watch = Stopwatch.StartNew();
 var video = await service.InspectAsync(args[2], deadline.Token);
 Console.WriteLine($"PASS analysis {watch.Elapsed.TotalSeconds:F2}s {video.Title} / {string.Join(',', video.Heights)}");
 var progress = new Progress<MediaProgress>(p => Console.WriteLine($"{p.Phase} {p.Percent:F1} {p.Speed} {p.Eta}"));
-foreach (var format in new[] { "MP4", "MP3" })
+var source = await Music.Youtube(video.Id,deadline.Token);
+File.WriteAllBytes(Path.Combine(folder,"source.jpg"),source);
+var preview = await Cover.Render(source,3,1.5,.25,.75);
+File.WriteAllBytes(Path.Combine(folder,"preview.jpg"),preview.Bytes);
+Console.WriteLine($"Cover {preview.Width}×{preview.Height} at {preview.X},{preview.Y}");
+async Task<string> AudioHash(string file) => (await service.RunAsync("ffmpeg",["-v","error","-i",file,"-map","0:a:0","-c","copy","-f","hash","-hash","sha256","-"],deadline.Token)).Trim();
+foreach (var rate in new[] { 128,192,256,320,360 })
 {
-    watch.Restart();
-    var path = await service.DownloadAsync(video with {Title = "한글 검증 " + video.Title}, format, format == "MP4" ? video.Heights.Contains(360) ? 360 : video.Heights.Last() : 192, folder, progress, deadline.Token);
-    Console.WriteLine($"PASS saved {path} {new FileInfo(path).Length} bytes in {watch.Elapsed.TotalSeconds:F2}s");
+    var format = rate == 360 ? "MP4" : "MP3";
+    var path = await service.DownloadAsync(video,format,rate,folder,progress,deadline.Token,"달 Moon 月 "+rate, false,true,2, (actual,note) => Console.WriteLine($"{actual} {note}"));
+    Console.WriteLine($"PASS saved {path}");
+    if (rate != 192) continue;
+    var original = await AudioHash(path);
+    var tags = new Song("지구 月 Earth", "테스트", "Lune", "作者", 2026, "Speech", 3, 2, "작곡가");
+    if (Music.Read(path).Cover == null) throw new Exception("Thumbnail missing");
+    Music.Save(path,tags,null,true,deadline.Token);
+    if (Music.Read(path).Cover != null) throw new Exception("Remove cover");
+    Music.Save(path,tags,preview.Bytes,true,deadline.Token);
+    var result = Music.Read(path);
+    File.WriteAllBytes(Path.Combine(folder,"embedded.jpg"),result.Cover!);
+    var after = await AudioHash(path);
+    if (original != after || result.Tags != tags || !result.Cover!.SequenceEqual(preview.Bytes)) throw new Exception("MP3 mismatch");
+    Console.WriteLine($"PASS tags and APIC {original} -> {after}");
 }
 using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token))
 {

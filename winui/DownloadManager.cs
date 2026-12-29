@@ -70,7 +70,7 @@ public sealed partial class MainWindow
                 if (!seen.Add(id)) { status.Text = "중복 · " + id; continue; }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(45));
-                var info = await media.InspectAsync(line, timeout.Token);
+                var info = await media.AnalyzeAsync(line, timeout.Token);
                 token.ThrowIfCancellationRequested();
                 var check = new CheckBox { IsChecked = true, Content = new TextBlock { Text = info.Title, TextTrimming = TextTrimming.CharacterEllipsis } };
                 var choice = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };

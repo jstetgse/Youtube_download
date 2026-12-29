@@ -36,7 +36,7 @@ while($watch.Elapsed.TotalSeconds -lt $Seconds){
     }
     $previous=$current
     $working=($processes | Measure-Object WorkingSetSize -Sum).Sum/1MB
-    $mediaWorking=($processes | Where-Object Id -In $mediaIds | Measure-Object WorkingSetSize -Sum).Sum/1MB
+    $mediaWorking=($processes | Where-Object ProcessId -In $mediaIds | Measure-Object WorkingSetSize -Sum).Sum/1MB
     $interval=[math]::Max(0.01,$now-$lastTime)
     $samples.Add([pscustomobject]@{Seconds=[math]::Round($now,2);Phase=$phase;WorkingMiB=[math]::Round($working,2);MediaMiB=[math]::Round($mediaWorking,2);AppMiB=[math]::Round($byId[$RootId].WorkingSetSize/1MB,2);Processes=@($members | Select-Object ProcessId,ParentProcessId,Name,CreationDate,WorkingSetSize,PrivatePageCount);CpuPercent=[math]::Round($cpu/$interval/[Environment]::ProcessorCount*100,3);MediaCpuPercent=[math]::Round($mediaCpu/$interval/[Environment]::ProcessorCount*100,3)})
     $lastTime=$now

@@ -14,6 +14,8 @@ public record Track(string Id, int Height, double Fps, string Range, string Ext,
 }
 public record VideoInfo(string Id, string Title, string Channel, double Duration, Track[] Tracks)
 {
+    public string[] SquareImages { get; init; } = [];
+    public Song? Source { get; init; }
     public string Url => "https://www.youtube.com/watch?v=" + Id;
     public string Thumbnail => "https://i.ytimg.com/vi/" + Id + "/hqdefault.jpg";
     public int[] Heights => Tracks.Where(t => t.HasVideo && t.Height > 0 && t.Height <= 2160).Select(t => t.Height).Distinct().OrderDescending().ToArray();
@@ -65,6 +67,16 @@ public sealed class MediaService
         if (process.ExitCode != 0) throw new IOException($"{name} 실행 실패 ({process.ExitCode}): {stderr.ToString().Trim()[..Math.Min(2400, stderr.ToString().Trim().Length)]}");
         return stdout.ToString();
     }
+    private readonly Dictionary<string,(long Until,VideoInfo Value)> cache = [];
+    public async Task<VideoInfo> AnalyzeAsync(string input, CancellationToken token)
+    {
+        string id = CanonicalId(input);
+        if (cache.TryGetValue(id,out var entry) && Environment.TickCount64 < entry.Until) return entry.Value;
+        var info = await InspectAsync(input,token);
+        if (cache.Count >= 32) cache.Remove(cache.MinBy(p => p.Value.Until).Key);
+        cache[id] = (Environment.TickCount64 + 300000,info);
+        return info;
+    }
     public async Task<VideoInfo> InspectAsync(string input, CancellationToken token)
     {
         var id = CanonicalId(input);
@@ -73,9 +85,16 @@ public sealed class MediaService
         var root = doc.RootElement;
         if (Get(root, "id") != id || Number(root, "duration") <= 0 || Get(root, "live_status") is "is_live" or "is_upcoming") throw new IOException("재생 시간이 확인되는 단일 영상만 지원합니다.");
         var tracks = root.GetProperty("formats").EnumerateArray().Select(t => new Track(Get(t, "format_id"), (int)Number(t, "height"), Number(t, "fps"), Get(t, "dynamic_range"), Get(t, "ext"), Get(t, "vcodec"), Get(t, "acodec"), Number(t, "abr"))).Where(t => Regex.IsMatch(t.Id, @"^[A-Za-z0-9_-]{1,64}$")).ToArray();
-        return new(id, Get(root, "title"), Get(root, "channel"), Number(root, "duration"), tracks);
+        return new(id, Get(root, "title"), Get(root, "channel"), Number(root, "duration"), tracks)
+        {
+            SquareImages = root.TryGetProperty("thumbnails", out var images) && images.ValueKind == JsonValueKind.Array
+                ? images.EnumerateArray().Where(t => Number(t,"width") >= 500 && Number(t,"width") == Number(t,"height"))
+                    .OrderByDescending(t => Number(t,"height")).Select(t => Get(t,"url"))
+                    .Where(u => Regex.IsMatch(u, @"^https://i\.ytimg\.com/vi/" + Regex.Escape(id) + @"/[\w.-]+$")).Take(2).ToArray() : [],
+            Source = Get(root,"track").Length > 0 && Get(root,"artist").Length > 0 ? new Song(Get(root,"track"),Get(root,"artist"),Get(root,"album")) : null };
     }
     private static string Get(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    private static double NumberString(JsonElement e, string key) => double.TryParse(Get(e,key), out var value) ? value : 0;
     private static double Number(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var n) ? n : 0;
     public static Track[] SelectTracks(VideoInfo info, int height)
     {
@@ -88,9 +107,15 @@ public sealed class MediaService
         var audio = info.Tracks.LastOrDefault(t => !t.HasVideo && t.HasAudio && t.Ext == "m4a") ?? info.Tracks.LastOrDefault(t => !t.HasVideo && t.HasAudio);
         return audio != null ? [video, audio] : throw new IOException("오디오 스트림을 찾을 수 없습니다.");
     }
-    public async Task<string> DownloadAsync(VideoInfo info, string format, int quality, string folder, IProgress<MediaProgress> progress, CancellationToken token, string customName = "", bool compatible = false)
+    public static void CheckSpace(long available, long needed)
+    {
+        if (available - 256L * 1024 * 1024 < needed) throw new IOException("저장 공간이 부족합니다. 256 MiB 이상의 여유 공간이 필요합니다.");
+    }
+    public async Task<string> DownloadAsync(VideoInfo info, string format, int quality, string folder, IProgress<MediaProgress> progress, CancellationToken token, string customName = "", bool compatible = false, bool autoTags = false, int artwork = 0, Action<string,string>? details = null)
     {
         Directory.CreateDirectory(folder);
+        var drive = new DriveInfo(Path.GetPathRoot(folder)!);
+        CheckSpace(drive.AvailableFreeSpace, format == "MP3" ? (long)(info.Duration * quality * 125) : 0);
         var work = Path.Combine(folder, ".md-winui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
@@ -126,6 +151,7 @@ public sealed class MediaService
                 }
             }, work);
             var inputs = ids.Select(id => Directory.GetFiles(work, "track-" + id + ".*").Single(f => Regex.IsMatch(Path.GetExtension(f), @"^\.(mp4|m4a|mkv|webm|opus|aac|mp3|ts|ogg|mov|flac)$"))).ToArray();
+            CheckSpace(drive.AvailableFreeSpace, inputs.Sum(input => new FileInfo(input).Length));
             var output = Path.Combine(work, "result." + format.ToLowerInvariant());
             var args = new List<string> { "-hide_banner", "-nostdin", "-y" };
             foreach (var input in inputs) { args.Add("-i"); args.Add(input); }
@@ -161,6 +187,21 @@ public sealed class MediaService
             using var probe = JsonDocument.Parse(await RunAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", output], ct));
             var streams = probe.RootElement.GetProperty("streams").EnumerateArray().ToArray();
             if (!streams.Any(s => Get(s, "codec_type") == "audio") || format == "MP4" && !streams.Any(s => Get(s, "codec_type") == "video" && Number(s, "height") == tracks[0].Height)) throw new IOException("출력 파일의 스트림 검증에 실패했습니다.");
+            var audioStream = streams.First(s => Get(s,"codec_type") == "audio");
+            var actual = $"{Get(audioStream,"codec_name")} {Math.Round(NumberString(audioStream,"bit_rate")/1000)} kbps";
+            var note = "";
+            if (format == "MP4")
+            {
+                var v = streams.First(s => Get(s,"codec_type") == "video");
+                actual = $"{Number(v,"width")}×{Number(v,"height")} {Get(v,"codec_name")} · " + actual;
+            }
+            else if (autoTags || artwork > 0)
+            {
+                progress.Report(new("음악 정보 및 커버 처리 중"));
+                try { note = await Music.Annotate(output,current,autoTags,artwork,ct); }
+                catch (Exception) when (!ct.IsCancellationRequested) { note = "태깅 실패 · 원본 음원 저장"; }
+            }
+            details?.Invoke(actual,note);
             ct.ThrowIfCancellationRequested();
             var stem = string.Concat((string.IsNullOrWhiteSpace(customName) ? info.Title : customName).Select(c => Path.GetInvalidFileNameChars().Contains(c) || char.IsControl(c) ? '_' : c)).Trim(' ', '.');
             if (stem.Length > 100) stem = stem[..100];

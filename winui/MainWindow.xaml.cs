@@ -26,6 +26,43 @@ public sealed partial class MainWindow : Window
     private bool shuttingDown;
     private bool running;
     private bool toolsReady;
+    private readonly PendingStore pending = new(StateStore.DirectoryPath);
+    private bool ownsQueue;
+    private bool storedJobs;
+    private void MusicChanged(object sender, RoutedEventArgs e)
+    {
+        if (initializing) return;
+        preferences.AutoTags = AutoTags.IsOn;
+        preferences.Artwork = ArtMode.SelectedIndex;
+        Save();
+    }
+    private void MusicSelection(object sender, SelectionChangedEventArgs e) => MusicChanged(sender,e);
+    private void MoveEarlier(object sender, RoutedEventArgs e) => MoveWaiting(sender,-1);
+    private void MoveLater(object sender, RoutedEventArgs e) => MoveWaiting(sender,1);
+    private void MoveWaiting(object sender, int delta)
+    {
+        if (sender is not Button { Tag: DownloadJob { Waiting:true } job }) return;
+        int start = jobs.IndexOf(job);
+        for (int i = start + delta; i >= 0 && i < jobs.Count; i += delta)
+        {
+            if (!jobs[i].Waiting) continue;
+            jobs.Move(start,i);
+            visibleJobs.Clear();
+            UpdateQueue();
+            break;
+        }
+    }
+    private void StoreQueue()
+    {
+        if (!ownsQueue) return;
+        try
+        {
+            var unfinished = jobs.Where(j => j.Waiting || j.IsInProgress && j.Phase != "취소 중").ToArray();
+            pending.Save(unfinished);
+            storedJobs = unfinished.Length > 0;
+        }
+        catch (Exception ex) { Error("대기열 저장 실패 · " + ex.Message); }
+    }
 
     public MainWindow()
     {
@@ -43,6 +80,15 @@ public sealed partial class MainWindow : Window
             _ = ConfirmExit();
         };
         JobsList.ItemsSource = visibleJobs;
+        try
+        {
+            foreach (var restored in pending.Load()) jobs.Add(restored);
+            ownsQueue = true;
+        }
+        catch (Exception ex) { Error("이 창은 대기열 복원 및 저장을 사용할 수 없습니다. " + ex.Message); }
+        Closed += (_,_) => pending.Dispose();
+        AutoTags.IsOn = preferences.AutoTags;
+        ArtMode.SelectedIndex = Math.Clamp(preferences.Artwork,0,2);
         preferences.Parallelism = Math.Clamp(preferences.Parallelism, 1, 4);
         ParallelBox.SelectedIndex = preferences.Parallelism - 1;
         ThemeBox.SelectedIndex = Math.Clamp(preferences.Theme, 0, 2);
@@ -145,7 +191,7 @@ public sealed partial class MainWindow : Window
         try
         {
             if (Multiple.IsOn) { await AnalyzeBatch(token.Token); return; }
-            var result = await media.InspectAsync(UrlBox.Text, token.Token);
+            var result = await media.AnalyzeAsync(UrlBox.Text, token.Token);
             token.Token.ThrowIfCancellationRequested();
             video = result;
             VideoTitle.Text = video.Title;
@@ -167,6 +213,8 @@ public sealed partial class MainWindow : Window
         QualityBox.ItemsSource = values.Select(v => new ComboBoxItem { Content = audio ? v + " kbps" : v == 0 ? "최고 가용" : v + "p", Tag = v }).ToArray();
         var quality = audio ? preferences.AudioQuality : preferences.VideoQuality;
         QualityBox.SelectedIndex = Math.Max(0, Array.IndexOf(values, quality));
+        MusicOptions.Visibility = audio ? Visibility.Visible : Visibility.Collapsed;
+        Compatible.Visibility = audio ? Visibility.Collapsed : Visibility.Visible;
         Compatible.IsEnabled = !audio;
         QualityHelp.Text = audio ? "목표 인코딩 비트레이트입니다. 원본 음질이 향상되지는 않습니다." : Compatible.IsChecked == true ? "호환성 변환에는 시간이 걸릴 수 있습니다." : "원본 영상 스트림을 복사하여 해상도, FPS, HDR을 유지합니다.";
         foreach (var row in batch) FillChoices(row);
@@ -234,6 +282,8 @@ public sealed partial class MainWindow : Window
             jobs.Add(new DownloadJob(entry.Info, preferences.Format, entry.Quality, preferences.Folder)
             {
                 CustomName = CustomName.Text,
+                AutoTags = preferences.Format == "MP3" && preferences.AutoTags,
+                Artwork = preferences.Format == "MP3" ? preferences.Artwork : 0,
                 Compatible = preferences.Format == "MP4" && Compatible.IsChecked == true
             });
         SetFilter("all");
@@ -291,6 +341,7 @@ public sealed partial class MainWindow : Window
     }
     private void UpdateQueue()
     {
+        if (!shuttingDown && (jobs.Count > 0 || storedJobs)) StoreQueue();
         var waiting = jobs.Count(job => job.Phase == "대기 중");
         var completed = jobs.Count(job => job.IsCompleted);
         var failed = jobs.Count(job => job.Phase is "실패" or "취소됨");
@@ -323,9 +374,10 @@ public sealed partial class MainWindow : Window
         });
         try
         {
-            var path = await media.DownloadAsync(job.Video, job.Format, job.Quality, job.Folder, progress, token.Token, job.CustomName, job.Compatible);
-            job.Finish("완료", Path.GetFileName(path), path);
-            EditHistory(rows => rows.Insert(0, new(job.Title, job.Video.Id, job.Format, job.Quality, DateTimeOffset.Now, new FileInfo(path).Length, path)));
+            string actual = "", note = "";
+            var path = await media.DownloadAsync(job.Video, job.Format, job.Quality, job.Folder, progress, token.Token, job.CustomName, job.Compatible, job.AutoTags, job.Artwork, (a,n) => (actual,note) = (a,n));
+            job.Finish("완료", note + " " + Path.GetFileName(path), path);
+            EditHistory(rows => rows.Insert(0, new(job.Title, job.Video.Id, job.Format, job.Quality, DateTimeOffset.Now, new FileInfo(path).Length, path) { Actual = actual }));
         }
         catch (OperationCanceledException) { job.Finish(token.IsCancellationRequested ? "취소됨" : "실패", token.IsCancellationRequested ? null : "시간 제한 초과"); }
         catch (Exception ex) { job.Finish("실패", ex.Message); }
@@ -359,6 +411,7 @@ public sealed partial class MainWindow : Window
         if (shuttingDown) return;
         var dialog = new ContentDialog { Title = "작업을 취소하고 종료할까요?", Content = "진행 중인 작업의 임시 파일을 정리합니다.", PrimaryButtonText = "종료", CloseButtonText = "계속 작업", XamlRoot = Root.XamlRoot };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        StoreQueue();
         shuttingDown = true;
         foreach (var token in active.Values.ToArray()) token.Cancel();
         analysisToken?.Cancel();
