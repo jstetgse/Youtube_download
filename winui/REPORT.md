@@ -2,7 +2,17 @@
 
 기준 f77b59d · experimental/winui3 · winui/ 범위. Electron 1.2.1, WPF 설치 프로젝트, Android 및 기존 WinUI 배포본을 보존했다. GitHub 릴리스 게시·푸시 및 정식 출시 결정은 하지 않았다.
 
-## 실행 및 배포
+## 현재 사용자 전용 수정본 (기준 22689c6)
+
+- 앱은 2.0.0-rc01 그대로이며 설치기 내부 버전만 2.0.30002로 높였다. 이전 rc01에서 직접 설치할 수 있다. 같은 공개 버전 간 온라인 업데이트는 제안되지 않는다.
+- artifacts/per-user/Media-Downloader-Setup-2.0.0-rc01-x64.exe · 275,988,580바이트 · SHA-256 89212df614638b49936bb0096505074652ac494df9bae26891a8aa322279d4ac
+- 같은 폴더에 변경 없는 포터블 ZIP과 새 winui-update.json 및 Ed25519 서명이 있다. checks.log의 로컬 테스트에서 서명, 크기와 해시, 잘못된 파일 거부, 취소, 채널 필터, 공용 설치 차단 분기를 확인했다.
+- 비관리자 계정에서 UI 수정 후 신규 설치, 폴더 변경, 두 바로가기 생성, 앱 실행, 제거와 테스트 프로필 JSON 해시 보존을 확인했다. light.png, options.png, dark.png, progress.png, finished.png는 이후 MSI 업데이트 순서와 중복 제거 처리 수정 전 동일 화면을 캡처한 것이다.
+- 이전 버전 제거가 새 파일까지 지우는 현상을 재현했다. MSI 트랜잭션 시작 후 새 구성 요소를 쓰기 전에 기존 구성 요소를 제거하도록 변경했다. Burn이 같은 구버전 번들을 두 번 감지할 때 제거 요청을 한 번만 적용했다.
+- 최종 EXE로 기존 2.0.30001에서 로컬 업데이트 인계 테스트를 진행했다. final-upgrade.log에서 구버전 제거 1회, 적용 성공 및 앱 재실행을 확인했다. 앱 EXE 해시와 사용자 지정 경로, 시작 메뉴 바로가기와 바탕 화면 미생성 설정이 일치했다. 최종 제거 후 등록 정보와 EXE 및 바로가기가 사라졌고 테스트 설정 JSON의 해시는 유지됐다.
+- 실제 공용 설치 PC, 별도 PC, GitHub 다운로드 및 SmartScreen, Defender 검사, 변경된 MSI의 강제 중단 롤백은 미검증이다. EXE는 Authenticode 미서명 상태다. GitHub에 게시하지 않았다.
+
+## 기존 rc01 실행 및 배포 기록 (2.0.30001)
 
 - artifacts/Media-Downloader-Setup-2.0.0-rc01-x64.exe · 276,000,968바이트 · SHA-256 c11b5fe65358cd4fda522a86e324a172447601679edcb7e26ba4fca58ee996f7
 - artifacts/Media-Downloader-WinUI-2.0.0-rc01-x64.zip · 240,348,843바이트 · SHA-256 17dcd37629956b1eb7a781fd41ec5a882ffdc3a0ccdb332c3c72902b60c0ccc6

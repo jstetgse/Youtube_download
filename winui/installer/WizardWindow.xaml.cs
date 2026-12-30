@@ -9,7 +9,7 @@ namespace MediaDownloader.Setup;
 
 public sealed partial class WizardWindow : Window
 {
-    internal event Action<string,bool,bool,bool,bool,bool>? Start;
+    internal event Action<string,bool,bool,bool,bool>? Start;
     internal event Action? Cancel;
     Installation? current;
     bool busy,done,remove,repair,options,launch;
@@ -21,18 +21,49 @@ public sealed partial class WizardWindow : Window
         InitializeComponent();
         SystemBackdrop=new MicaBackdrop();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory,"icon.ico"));
-        WindowDpi.SetInitialSize(this,620,612);
+        WindowDpi.SetInitialSize(this,620,518);
+        Root.ActualThemeChanged+=(_,_)=>ApplyColors();
         Theme.SelectedIndex=0;
         AppWindow.Closing+=(_,e)=>{if(busy){e.Cancel=true; Abort(this,new RoutedEventArgs());}};
         Closed+=(_,_)=>Application.Current.Exit();
     }
-    void ThemeChanged(object sender,SelectionChangedEventArgs e) =>
-        Root.RequestedTheme=Theme.SelectedIndex switch {1=>ElementTheme.Light,2=>ElementTheme.Dark,_=>ElementTheme.Default};
-    void ScopeChanged(object sender,SelectionChangedEventArgs e)
+    int step;
+    bool hasLegacy;
+    void ShowStep(int index)
     {
-        Target.Text=current?.FolderPath ?? Installation.DefaultFolder(Scope.SelectedIndex==1);
-        Target.IsReadOnly=current!=null || Scope.SelectedIndex==1;
-        Browse.IsEnabled=!Target.IsReadOnly;
+        step=index;
+        var labels=new[] { StepStart, StepOptions, StepInstall, StepDone };
+        for(int i=0;i<labels.Length;i++)
+        {
+            var label=labels[i];
+            label.FontWeight=i==index?Microsoft.UI.Text.FontWeights.SemiBold:Microsoft.UI.Text.FontWeights.Normal;
+            if(i==index) label.Foreground=Next.Background;
+            else label.ClearValue(TextBlock.ForegroundProperty);
+            label.Opacity=i==index?1:0.72;
+        }
+    }
+    void ThemeChanged(object sender,SelectionChangedEventArgs e)
+    {
+        Root.RequestedTheme=Theme.SelectedIndex switch {1=>ElementTheme.Light,2=>ElementTheme.Dark,_=>ElementTheme.Default};
+        ApplyColors();
+    }
+    void ApplyColors()
+    {
+        bool dark=Root.ActualTheme==ElementTheme.Dark;
+        AppWindow.TitleBar.ButtonForegroundColor=dark?Microsoft.UI.Colors.White:Microsoft.UI.Colors.Black;
+        AppWindow.TitleBar.BackgroundColor=dark?Windows.UI.Color.FromArgb(255,31,33,38):Windows.UI.Color.FromArgb(255,244,246,250);
+        AppWindow.TitleBar.ForegroundColor=AppWindow.TitleBar.ButtonForegroundColor;
+        AppWindow.TitleBar.ButtonBackgroundColor=AppWindow.TitleBar.BackgroundColor;
+        ShowStep(step);
+    }
+    void Welcome()
+    {
+        ShowStep(0);
+        Heading.Text=current==null?"설치 시작":repair?"설치된 앱 관리":"새 버전으로 업데이트";
+        Description.Text=current==null?"동영상과 음악을 PC에서 관리하세요. 필요한 도구가 모두 포함되어 있습니다.":current.FolderPath;
+        Features.Visibility=Visibility.Visible;
+        Status.Text=hasLegacy?"기존 Electron 앱은 그대로 유지됩니다.":"";
+        Status.Visibility=Show(hasLegacy);
     }
     void SpaceChanged(object sender,TextChangedEventArgs e)
     {
@@ -55,8 +86,11 @@ public sealed partial class WizardWindow : Window
     {
         current=installed;
         repair=current!=null && current.Version==Version.Parse(version);
-        Scope.SelectedIndex=current?.Machine==true?1:0;
-        Scope.IsEnabled=current==null;
+        hasLegacy=legacy!=null;
+        Target.Text=current?.FolderPath ?? Installation.DefaultFolder();
+        Target.IsReadOnly=current!=null;
+        Browse.IsEnabled=current==null;
+        Steps.Visibility=Show(current==null && !uninstall);
         Desktop.IsChecked=current?.DesktopShortcut??false;
         Menu.IsChecked=current?.Menu??true;
         Desktop.IsEnabled=Menu.IsEnabled=current==null;
@@ -65,11 +99,7 @@ public sealed partial class WizardWindow : Window
         Bar.Visibility=Visibility.Collapsed;
         Next.IsEnabled=true;
         if(uninstall){Uninstall(this,new RoutedEventArgs());return;}
-        Heading.Text=current==null?"설치를 시작합니다":repair?"설치된 앱 관리":"새 버전으로 업데이트";
-        Description.Text=current==null?"동영상과 음악을 PC에서 관리하세요. 필요한 도구가 모두 포함되어 있습니다.":current.FolderPath;
-        Features.Visibility=Visibility.Visible;
-        Status.Text=legacy!=null?"기존 Electron 앱을 그대로 유지합니다.":"";
-        Status.Visibility=Show(legacy!=null);
+        Welcome();
         Remove.Visibility=Show(repair);
     }
     static bool Elevated()=>new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
@@ -77,16 +107,14 @@ public sealed partial class WizardWindow : Window
     {
         options=false;
         Back.Visibility=Options.Visibility=Visibility.Collapsed;
-        Features.Visibility=Visibility.Visible;
-        Heading.Text="Media Downloader 설치";
-        Description.Text="설치할 위치와 바로가기를 선택할 수 있습니다.";
+        Welcome();
         Next.Content="다음";
     }
     void Uninstall(object sender,RoutedEventArgs e)
     {
         remove=true;
         Heading.Text="앱을 제거할까요?";
-        Description.Text="다운로드한 미디어 파일과 기존 Electron 앱은 그대로 유지됩니다.";
+        Description.Text="다운로드한 동영상과 음악 파일은 그대로 유지됩니다.";
         Features.Visibility=Remove.Visibility=Back.Visibility=Options.Visibility=Visibility.Collapsed;
         Erase.Visibility=Visibility.Visible;
         Status.Visibility=Visibility.Visible;
@@ -103,18 +131,20 @@ public sealed partial class WizardWindow : Window
         if(!remove && !options)
         {
             options=true;
+            ShowStep(1);
+            Status.Visibility=Visibility.Collapsed;
             Features.Visibility=Remove.Visibility=Visibility.Collapsed;
             Options.Visibility=Visibility.Visible;
             Back.Visibility=Show(current==null);
             Heading.Text=repair?"설치 파일 복구":"설치 옵션";
-            Description.Text=current==null?"설치 범위와 위치를 선택하세요.":"현재 설치 위치와 바로가기를 유지합니다.";
+            Description.Text=current==null?"현재 Windows 계정에만 설치합니다.":"현재 설치 위치와 바로가기를 유지합니다.";
             Next.Content=repair?"복구":current!=null?"업데이트":"설치";
             return;
         }
         try
         {
             if(!remove && Free(Target.Text)<Required)throw new IOException("설치 공간이 부족합니다.");
-            Start?.Invoke(Target.Text,Scope.SelectedIndex==1,Desktop.IsChecked==true,Menu.IsChecked==true,remove,repair);
+            Start?.Invoke(Target.Text,Desktop.IsChecked==true,Menu.IsChecked==true,remove,repair);
         }
         catch(Exception ex){ValidationError(ex.Message);}
     }
@@ -128,6 +158,7 @@ public sealed partial class WizardWindow : Window
     internal void ValidationError(string message){Status.Visibility=Visibility.Visible;Status.Text=message;}
     internal void Working(string message,int? percent=null)
     {
+        if(!busy) ShowStep(2);
         busy=true;
         Heading.Text=remove?"앱 제거 중":repair?"앱 복구 중":current!=null?"업데이트 중":"앱 설치 중";
         Description.Text=message;
@@ -146,12 +177,14 @@ public sealed partial class WizardWindow : Window
     }
     internal void Failed(string message,string? log)
     {
+        Steps.Visibility=Visibility.Collapsed;
         End("작업을 완료하지 못했습니다",message);
         if(log!=null)ValidationError("진단 로그 · "+log);
     }
     internal void Finished(string folder,bool removed,bool restart)
     {
         path=folder;
+        ShowStep(3);
         End(removed?"제거 완료":repair?"복구 완료":"설치 완료",restart?"Windows를 다시 시작해 주세요.":removed?"Media Downloader WinUI를 제거했습니다.":"Media Downloader 2.0.0-rc01을 사용할 수 있습니다.");
         if(removed && Erase.IsChecked==true)
         {

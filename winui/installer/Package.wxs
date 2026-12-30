@@ -1,22 +1,25 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Media Downloader WinUI" Manufacturer="Media Downloader" Version="$(var.InstallerVersion)"
-           Id="MediaDownloader.WinUI.Package" Scope="perUserOrMachine" Language="1042">
+           Id="MediaDownloader.WinUI.Package" Scope="perUser" Language="1042">
+    <Launch Condition="NOT ALLUSERS" Message="현재 사용자용 설치만 지원합니다." />
     <MediaTemplate EmbedCab="yes" />
-    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="이미 더 최신 버전이 설치되어 있습니다." />
+    <!-- Remove the old components inside the transaction before writing the new ones.
+         The default folder and registry roots changed since build 30001. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="이미 더 최신 버전이 설치되어 있습니다." />
     <Property Id="INSTALLFOLDER" Secure="yes" />
     <Property Id="ADD_DESKTOP" Value="0" Secure="yes" />
     <Property Id="ADD_MENU" Value="1" Secure="yes" />
     <Icon Id="MediaDownloader.exe" SourceFile="../icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="MediaDownloader.exe" />
     <StandardDirectory Id="LocalAppDataFolder">
-      <Directory Id="UserPrograms" Name="Programs"><Directory Id="INSTALLFOLDER" Name="Media Downloader WinUI" /></Directory>
+      <Directory Id="UserPrograms" Name="Programs"><Directory Id="INSTALLFOLDER" Name="Media Downloader" /></Directory>
     </StandardDirectory>
     <DirectoryRef Id="INSTALLFOLDER">
       <Component Id="InstallRegistration" Guid="*">
-        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\WinUIInstaller" Name="InstallFolder" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
-        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\WinUIInstaller" Name="Version" Value="$(var.InstallerVersion)" Type="string" />
-        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\WinUIInstaller" Name="MenuShortcut" Value="[ADD_MENU]" Type="string" />
-        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\WinUIInstaller" Name="DesktopShortcut" Value="[ADD_DESKTOP]" Type="string" />
+        <RegistryValue Root="HKCU" Key="Software\MediaDownloader\WinUIInstaller" Name="InstallFolder" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\MediaDownloader\WinUIInstaller" Name="Version" Value="$(var.InstallerVersion)" Type="string" />
+        <RegistryValue Root="HKCU" Key="Software\MediaDownloader\WinUIInstaller" Name="MenuShortcut" Value="[ADD_MENU]" Type="string" />
+        <RegistryValue Root="HKCU" Key="Software\MediaDownloader\WinUIInstaller" Name="DesktopShortcut" Value="[ADD_DESKTOP]" Type="string" />
         <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
       </Component>
     </DirectoryRef>
@@ -26,7 +29,7 @@
                   WorkingDirectory="INSTALLFOLDER" Icon="MediaDownloader.exe" IconIndex="0">
           <ShortcutProperty Key="System.AppUserModel.ID" Value="com.mediadownloader.winui" />
         </Shortcut>
-        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\WinUIInstaller" Name="StartMenuLink" Value="1" Type="integer" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\MediaDownloader\WinUIInstaller" Name="StartMenuLink" Value="1" Type="integer" KeyPath="yes" />
       </Component>
     </StandardDirectory>
     <StandardDirectory Id="DesktopFolder">
@@ -35,7 +38,7 @@
                   WorkingDirectory="INSTALLFOLDER" Icon="MediaDownloader.exe" IconIndex="0">
           <ShortcutProperty Key="System.AppUserModel.ID" Value="com.mediadownloader.winui" />
         </Shortcut>
-        <RegistryValue Root="HKMU" Key="Software\MediaDownloader\WinUIInstaller" Name="DesktopLink" Value="1" Type="integer" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\MediaDownloader\WinUIInstaller" Name="DesktopLink" Value="1" Type="integer" KeyPath="yes" />
       </Component>
     </StandardDirectory>
     <Feature Id="Application">

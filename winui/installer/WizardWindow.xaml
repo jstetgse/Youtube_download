@@ -1,7 +1,21 @@
 <Window x:Class="MediaDownloader.Setup.WizardWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Media Downloader 설치">
  <Grid x:Name="Root" UseLayoutRounding="True">
+  <Grid.Resources>
+   <SolidColorBrush x:Key="ComboBoxItemPillFillBrush" Color="{ThemeResource BrandAccentColor}"/>
+   <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="{ThemeResource BrandAccentColor}"/>
+   <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="{ThemeResource BrandAccentColor}"/>
+   <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="{ThemeResource BrandAccentColor}"/>
+   <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="{ThemeResource BrandAccentColor}"/>
+   <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="{ThemeResource BrandAccentColor}"/>
+   <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="{ThemeResource BrandAccentColor}"/>
+   <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" Color="{ThemeResource BrandAccentColor}"/>
+   <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" Color="{ThemeResource BrandAccentColor}"/>
+   <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="{ThemeResource BrandAccentForegroundColor}"/>
+   <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="{ThemeResource BrandAccentForegroundColor}"/>
+   <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="{ThemeResource BrandAccentForegroundColor}"/>
+  </Grid.Resources>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <Grid Margin="28,22,28,16" ColumnSpacing="14">
+  <Grid Margin="28,18,28,12" ColumnSpacing="14">
    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Image Width="52" Height="52" Source="ms-appx:///brand.svg"/>
    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
@@ -13,20 +27,28 @@
    </ComboBox>
   </Grid>
   <ScrollViewer Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto">
-   <StackPanel Padding="28,8,28,16" Spacing="14">
+   <StackPanel Padding="28,4,28,14" Spacing="10">
+    <StackPanel x:Name="Steps" Orientation="Horizontal" Spacing="12" Margin="0,0,0,3">
+     <TextBlock x:Name="StepStart" Text="시작" FontSize="13"/>
+     <FontIcon Glyph="&#xE76C;" FontSize="10" Opacity="0.45"/>
+     <TextBlock x:Name="StepOptions" Text="설치 옵션" FontSize="13"/>
+     <FontIcon Glyph="&#xE76C;" FontSize="10" Opacity="0.45"/>
+     <TextBlock x:Name="StepInstall" Text="설치 진행" FontSize="13"/>
+     <FontIcon Glyph="&#xE76C;" FontSize="10" Opacity="0.45"/>
+     <TextBlock x:Name="StepDone" Text="완료" FontSize="13"/>
+    </StackPanel>
     <TextBlock x:Name="Heading" Text="설치 준비 중" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap"/>
     <TextBlock x:Name="Description" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="10" Padding="18" x:Name="Card">
+    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="10" Padding="16" x:Name="Card">
      <StackPanel Spacing="10">
       <StackPanel x:Name="Features" Spacing="15" Visibility="Collapsed">
        <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE896;" Foreground="{ThemeResource BrandAccentBrush}"/><TextBlock Text="여러 링크를 한 번에 등록하고 다운로드 관리"/></StackPanel>
        <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE8B7;" Foreground="{ThemeResource BrandAccentBrush}"/><TextBlock Text="내 PC에서 MP4와 MP3로 파일 변환"/></StackPanel>
        <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE8D6;" Foreground="{ThemeResource BrandAccentBrush}"/><TextBlock Text="음악 정보와 앨범 커버 편집"/></StackPanel>
       </StackPanel>
-      <StackPanel x:Name="Options" Visibility="Collapsed" Spacing="8">
-       <ComboBox x:Name="Scope" HorizontalAlignment="Stretch" AutomationProperties.Name="설치 범위" SelectionChanged="ScopeChanged"><ComboBoxItem Content="현재 사용자"/><ComboBoxItem Content="모든 사용자 (관리자 승인 필요)"/></ComboBox>
+      <StackPanel x:Name="Options" Visibility="Collapsed" Spacing="5">
        <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <TextBox x:Name="Target" AutomationProperties.Name="설치 위치" TextChanged="SpaceChanged"/><Button x:Name="Browse" Grid.Column="1" Click="Pick" Content="찾아보기"/>
+        <TextBox x:Name="Target" ToolTipService.ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="설치 위치" TextChanged="SpaceChanged"/><Button x:Name="Browse" Grid.Column="1" Click="Pick" Content="찾아보기"/>
        </Grid>
        <TextBlock x:Name="Space" FontSize="12" TextWrapping="Wrap"/>
        <CheckBox x:Name="Desktop" Content="바탕 화면 바로가기 만들기"/>

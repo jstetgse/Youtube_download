@@ -1,3 +1,4 @@
+using MediaDownloader.Setup;
 using MediaDownloader;
 using System.Net;
 
@@ -9,7 +10,18 @@ static class RcChecks
         Directory.CreateDirectory(root);
         if(updates)
         {
-            var handler=new Fixture(Path.GetFullPath("artifacts"));
+            var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Media Downloader");
+            if(Installation.DefaultFolder()!=folder) throw new Exception("Default folder");
+            var user=new Installation(folder,new Version(2,0,30001),false,false);
+            Installation.EnsureUserScope(null,false);
+            Installation.EnsureUserScope(user,false);
+            foreach(var (existing,requested) in new[]{(user with { Machine=true },false),(user,true)})
+            {
+                try { Installation.EnsureUserScope(existing,requested); throw new Exception("Machine scope accepted"); }
+                catch(InvalidOperationException) { }
+            }
+            Console.WriteLine("PASS user default, upgrade scope and machine guards");
+            var handler=new Fixture(Path.GetFullPath(Environment.GetEnvironmentVariable("MD_TEST_ASSETS") ?? "artifacts/per-user"));
             using var http=new HttpClient(handler);
             var client=new ReleaseClient(http);
             var versions=new[]{"2.0.0-alpha09","2.0.0-alpha10","2.0.0-beta01","2.0.0-rc01","2.0.0","2.0.1-alpha01"};

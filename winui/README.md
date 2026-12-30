@@ -40,6 +40,13 @@ Electron을 종료한 뒤 사용자 데이터의 settings.json과 필요한 경�
 
 ## rc01 배포
 
-설치형은 Media-Downloader-Setup-2.0.0-rc01-x64.exe 하나로 배포합니다. 관리자는 모든 사용자 설치를 선택할 때만 필요합니다. 이전 Electron판은 별도 제품으로 유지합니다. 설정에서 정식 또는 시험판 포함 채널을 선택합니다. GitHub Releases의 v버전 태그와 winui-update.json, winui-update.json.sig, 버전별 EXE 및 ZIP 이름이 일치해야 합니다. 시작 시 확인을 끌 수 있습니다. 진행 중인 작업을 마친 후 직접 승인해야 설치합니다.
+설치형은 Media-Downloader-Setup-2.0.0-rc01-x64.exe 하나로 배포합니다. 현재 계정에만 설치하며 기본 경로는 `%LOCALAPPDATA%\Programs\Media Downloader`입니다. 처음 설치할 때 쓰기 가능한 빈 폴더를 선택할 수 있습니다. 시작 메뉴 바로가기는 기본으로 만들며 바탕 화면 바로가기는 선택 사항입니다. 기존 공용 WinUI 설치가 감지되면 작업을 중단합니다. 해당 설치의 관리자는 기존 설치 프로그램으로 관리해야 합니다. 이전 Electron판은 별도 제품으로 유지합니다. 설정에서 정식 또는 시험판 포함 채널을 선택합니다. GitHub Releases의 v버전 태그와 winui-update.json, winui-update.json.sig, 버전별 EXE 및 ZIP 이름이 일치해야 합니다. 시작 시 확인을 끌 수 있습니다. 진행 중인 작업을 마친 후 직접 승인해야 설치합니다.
 
-build.ps1로 앱을 게시한 다음 installer/build.ps1로 WinUI 부트스트래퍼와 MSI를 묶습니다. 이 저장소의 로컬 WiX 7 및 .NET SDK 경로를 사용합니다. MSI 제품 버전 2.0.30001은 2.0.0-rc01에 대응합니다. 정식 버전 배포 시 반드시 더 높은 MSI 버전을 사용합니다. 서명은 sign-winui.ps1로 로컬에서 수행하며 개인 키는 배포하지 않습니다.
+build.ps1로 앱을 게시한 다음 installer/build.ps1로 WinUI 부트스트래퍼와 MSI를 묶습니다. 이 저장소의 로컬 WiX 7 및 .NET SDK 경로를 사용합니다. 기존 rc01의 MSI는 2.0.30001이며 현재 사용자 전용 MSI 2.0.30002도 2.0.0-rc01에 대응합니다. 정식 버전 배포 시 반드시 더 높은 MSI 버전을 사용합니다. 설치기 출력 폴더인 `artifacts/per-user`에 동일 버전의 포터블 ZIP도 복사합니다. 서명은 sign-winui.ps1로 로컬에서 수행하며 개인 키는 배포하지 않습니다.
+
+### 현재 사용자 설치기 검증
+
+- 기존 설치와 충돌하지 않는 별도 Windows 테스트 계정에서 실행합니다. 기존 WinUI 설치 또는 같은 이름의 바로가기가 있다면 먼저 다른 테스트 계정을 사용합니다.
+- 이전 rc01(2.0.30001)을 빈 사용자 지정 폴더에 설치합니다. 시작 메뉴만 선택하고 앱을 실행합니다. 새 설치기를 `-passive MDUpdateParent=<실행한 앱 PID> -log "<로그 경로>"`로 시작한 뒤 기존 앱을 닫습니다.
+- Burn의 종료 코드 외에도 이전 번들 제거 실행 횟수(1회), 새 앱 자동 실행, 설치 EXE와 원본 앱 EXE의 SHA-256 일치, HKCU의 `Software\MediaDownloader\WinUIInstaller` 버전과 경로, 두 바로가기 상태를 확인합니다. 제거 후 설정과 기록 보존 여부도 확인합니다.
+- `tests/rc-checks.ps1 -Updates`는 기본적으로 `artifacts/per-user`의 서명된 파일을 로컬에서 검사합니다. 다른 릴리스 폴더를 검사하려면 MD_TEST_ASSETS를 지정합니다. 앱 버전이 같은 rc01끼리는 온라인 업데이트가 제안되지 않습니다.

@@ -72,6 +72,8 @@ internal sealed class BurnApp : BootstrapperApplication
                 logPath = engine.GetVariableString("WixBundleLog");
                 removing = command.Action is LaunchAction.Uninstall or LaunchAction.UnsafeUninstall;
                 current = Installation.Find(false);
+                try { Installation.EnsureUserScope(current,command.Scope == BundleScope.PerMachine); }
+                catch (InvalidOperationException ex) { Fail(unchecked((int)0x80070666),ex.Message); return; }
                 legacy = removing ? null : Installation.Find(true);
                 if (command.Display == Display.Passive && command.Action == LaunchAction.Install && command.Relation == RelationType.None)
                 {
@@ -153,22 +155,22 @@ internal sealed class BurnApp : BootstrapperApplication
             if (command.Display == Display.Full)
                 window?.Ready(current, legacy, removing, version);
             else
-                Begin(current?.FolderPath ?? Installation.DefaultFolder(command.Scope == BundleScope.PerMachine),
-                    current?.Machine ?? command.Scope == BundleScope.PerMachine, current?.DesktopShortcut == true,current?.Menu ?? true,removing,command.Action == LaunchAction.Repair);
+                Begin(current?.FolderPath ?? Installation.DefaultFolder(),
+                    current?.DesktopShortcut == true,current?.Menu ?? true,removing,command.Action == LaunchAction.Repair);
         });
     }
 
-    private void Begin(string path, bool machine, bool desktop, bool menu, bool uninstall, bool repair)
+    private void Begin(string path, bool desktop, bool menu, bool uninstall, bool repair)
     {
         if (active) return;
         try
         {
+            Installation.EnsureUserScope(Installation.Find(false),false);
             removing = uninstall;
             if (command.Relation == RelationType.None && Installation.AppRunning(path))
                 throw new InvalidOperationException("진행 중인 작업을 마친 뒤 Media Downloader를 닫고 다시 시도하세요.");
             if (!removing)
             {
-                if (machine && current==null && !Path.GetFullPath(path).Equals(Installation.DefaultFolder(true),StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("모든 사용자 설치에는 기본 위치를 사용하세요.");
                 installPath = Installation.Validate(path, current, legacy);
                 engine.SetVariableString("InstallFolder", installPath, false);
                 engine.SetVariableNumeric("MenuShortcut", menu ? 1 : 0);
@@ -182,8 +184,8 @@ internal sealed class BurnApp : BootstrapperApplication
             active = true;
             window?.Working("설치 계획을 준비하고 있습니다.");
             var action = removing ? LaunchAction.Uninstall : repair ? LaunchAction.Repair : LaunchAction.Install;
-            var scope = removing && current is null ? BundleScope.Default : machine ? BundleScope.PerMachine : BundleScope.PerUser;
-            engine.Plan(action, scope);
+            plannedRemovals.Clear();
+            engine.Plan(action, BundleScope.PerUser);
         }
         catch (Exception ex)
         {
@@ -192,6 +194,17 @@ internal sealed class BurnApp : BootstrapperApplication
             else
                 Fail(ex.HResult);
         }
+    }
+
+    // Burn can report the same dual-scope rc01 bundle twice for one user.
+    private readonly HashSet<string> plannedRemovals = new(StringComparer.OrdinalIgnoreCase);
+
+    protected override void OnPlanRelatedBundle(PlanRelatedBundleEventArgs args)
+    {
+        base.OnPlanRelatedBundle(args);
+        if (args.State == RequestState.Absent && !string.IsNullOrEmpty(args.BundleCode)
+            && !plannedRemovals.Add(args.BundleCode))
+            args.State = RequestState.None;
     }
 
     protected override void OnPlanComplete(PlanCompleteEventArgs args)
@@ -279,7 +292,7 @@ internal sealed class BurnApp : BootstrapperApplication
         var message = reason ?? (exitCode == Cancelled ? "설치를 취소했습니다." :
             "설치할 수 없습니다. 저장 공간, 설치 위치, 실행 중인 프로그램을 확인하세요.") +
             (exitCode == Cancelled ? "" : $" (오류 0x{status:X8})");
-        if (command.Display == Display.Full) window?.Failed(message, exitCode == Cancelled ? null : logPath);
+        if (command.Display == Display.Full || (command.Display == Display.Passive && current?.Machine == true)) window?.Failed(message, exitCode == Cancelled ? null : logPath);
         else application.Exit();
     }
 }

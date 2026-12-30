@@ -1,4 +1,4 @@
-param([string]$Version="2.0.30001",[string]$Label="2.0.0-rc01",[string]$Payload="2.0.0-rc01")
+param([string]$Version="2.0.30002",[string]$Label="2.0.0-rc01",[string]$Payload="2.0.0-rc01")
 $ErrorActionPreference="Stop"
 Set-Location $PSScriptRoot
 $ToolRoot=(Resolve-Path "../../../desktop/wpf-setup/build").Path
@@ -8,7 +8,7 @@ $AppRoot=(Resolve-Path "../artifacts/$Payload/Release-x64").Path
 $env:DOTNET_ROOT=Split-Path $Dotnet
 $env:DOTNET_CLI_HOME=(Resolve-Path "../.dotnet").Path
 $env:NUGET_PACKAGES=(Resolve-Path "../.nuget").Path
-$Output=(Resolve-Path "../artifacts").Path
+$Output=Join-Path (Resolve-Path "../artifacts").Path "per-user"
 $intermediate=Join-Path $Output "installer-$Version"
 $ui=Join-Path $intermediate "ui"
 $msi=Join-Path $intermediate "WinUI.msi"

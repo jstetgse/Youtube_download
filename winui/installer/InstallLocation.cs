@@ -12,7 +12,7 @@ internal record Installation(string FolderPath, Version Version, bool Machine, b
 
     internal static Installation? Find(bool legacy)
     {
-        foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
         foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
         {
             using var root = RegistryKey.OpenBaseKey(hive, view);
@@ -26,10 +26,16 @@ internal record Installation(string FolderPath, Version Version, bool Machine, b
         return null;
     }
 
-    internal static string DefaultFolder(bool machine) => Path.Combine(
-        machine ? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) :
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
-        "Media Downloader WinUI");
+    internal static string DefaultFolder() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Media Downloader");
+
+    internal static void EnsureUserScope(Installation? installed, bool machineRequested)
+    {
+        if (installed?.Machine == true)
+            throw new InvalidOperationException("이 PC에는 모든 사용자용 Media Downloader가 설치되어 있습니다. 기존 설치는 변경하지 않았습니다. 업데이트나 제거는 관리자에게 요청하세요.");
+        if (machineRequested)
+            throw new InvalidOperationException("현재 사용자용 설치만 지원합니다. 모든 사용자 설치 옵션 없이 다시 실행하세요.");
+    }
 
     internal static string Validate(string input, Installation? current, Installation? legacy)
     {
