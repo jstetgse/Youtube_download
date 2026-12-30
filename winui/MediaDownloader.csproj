@@ -14,10 +14,11 @@
     <Platforms>x64</Platforms>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>2.0.0-beta01</Version>
+    <FileVersion>2.0.0.30001</FileVersion>
+    <Version>2.0.0-rc01</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;tests/**;.nuget/**;.dotnet/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;tests/**;installer/**;.nuget/**;.dotnet/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
@@ -31,5 +32,6 @@
     </ItemGroup>
     <Copy SourceFiles="@(CompiledWinUIResource)" DestinationFolder="$(PublishDir)" />
   </Target>
-  <ItemGroup><PackageReference Include="TagLibSharp" Version="2.3.0" /></ItemGroup>
+  <ItemGroup><PackageReference Include="NSec.Cryptography" Version="25.4.0" />
+    <PackageReference Include="TagLibSharp" Version="2.3.0" /></ItemGroup>
 </Project>

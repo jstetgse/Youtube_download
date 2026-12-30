@@ -32,20 +32,20 @@ public sealed partial class MainWindow
             };
             if(await dialog.ShowAsync()!=ContentDialogResult.Primary) return;
             if (running || active.Count>0 || !jobs.SequenceEqual(snapshot)) throw new IOException("작업 목록이 바뀌었습니다. 다시 확인하세요.");
-            var backup=Path.Combine(StateStore.DirectoryPath,"backup-"+Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(backup);
-            foreach(var name in new[]{"settings.json","history.json","pending.json","pending.json.bak"})
+            var updated=StateStore.Load();
+            updated.Folder=plan.Folder ?? preferences.Folder;
+            updated.AutoTags=plan.Tags ?? preferences.AutoTags;
+            updated.Theme=plan.Theme ?? preferences.Theme;
+            CommitGuard.Import(StateStore.DirectoryPath,()=>
             {
-                var source=Path.Combine(StateStore.DirectoryPath,name);
-                if(File.Exists(source)) File.Copy(source,Path.Combine(backup,name));
-            }
-            records=history.Change(plan.Merge);
-            pending.Save(jobs.Where(j=>j.Waiting).Concat(plan.Queue));
+                history.Change(plan.Merge);
+                pending.Save(jobs.Where(j=>j.Waiting).Concat(plan.Queue));
+                StateStore.Save(updated);
+            });
             foreach(var job in plan.Queue) jobs.Add(job);
-            preferences.Folder=plan.Folder ?? preferences.Folder;
-            preferences.AutoTags=plan.Tags ?? preferences.AutoTags;
-            preferences.Theme=plan.Theme ?? preferences.Theme;
-            StateStore.Save(preferences);
+            preferences.Folder=updated.Folder;
+            preferences.AutoTags=updated.AutoTags;
+            preferences.Theme=updated.Theme;
             ThemeBox.SelectedIndex=preferences.Theme;
             AutoTags.IsOn=preferences.AutoTags;
             UpdateSettings(); UpdateQueue();

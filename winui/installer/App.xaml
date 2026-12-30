@@ -1,0 +1,33 @@
+<Application x:Class="MediaDownloader.Setup.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+      </ResourceDictionary.MergedDictionaries>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <Color x:Key="BrandAccentColor">#394AA5</Color>
+          <SolidColorBrush x:Key="BrandAccentBrush" Color="{ThemeResource BrandAccentColor}"/>
+          <Color x:Key="BrandAccentForegroundColor">White</Color>
+          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="{ThemeResource BrandAccentForegroundColor}"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <Color x:Key="BrandAccentColor">#AAB8FF</Color>
+          <SolidColorBrush x:Key="BrandAccentBrush" Color="{ThemeResource BrandAccentColor}"/>
+          <Color x:Key="BrandAccentForegroundColor">#171A2F</Color>
+          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="{ThemeResource BrandAccentForegroundColor}"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+          <Color x:Key="BrandAccentColor">#FFFF00</Color>
+          <SolidColorBrush x:Key="BrandAccentBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+          <Color x:Key="BrandAccentForegroundColor">Black</Color>
+          <SolidColorBrush x:Key="BrandAccentForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+      <Style x:Key="BrandButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+        <Setter Property="Background" Value="{ThemeResource BrandAccentBrush}"/>
+        <Setter Property="Foreground" Value="{ThemeResource BrandAccentForegroundBrush}"/>
+      </Style>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

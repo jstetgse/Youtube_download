@@ -1,0 +1,5 @@
+$ErrorActionPreference='Stop'
+$secret=Join-Path $PSScriptRoot '../../desktop/.release-secrets/ed25519.dpapi'
+$secure=(Get-Content -LiteralPath $secret -Raw).Trim() | ConvertTo-SecureString
+(ConvertFrom-SecureString $secure -AsPlainText) | node (Join-Path $PSScriptRoot 'sign-winui.mjs') (Join-Path $PSScriptRoot 'artifacts')
+if($LASTEXITCODE -ne 0){throw 'Signing failed'}

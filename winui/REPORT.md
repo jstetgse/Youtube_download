@@ -1,76 +1,73 @@
-# Media Downloader 2.0.0-beta01
+# Media Downloader 2.0.0-rc01
 
-기준 fcc4f25 · experimental/winui3 · winui/ 전용. Electron v1.2.1, Android, 이전 WinUI 배포본, WPF 설치기, 자동 업데이트 시스템을 변경하지 않았다. 게시하지 않았다. 증거 파일은 이 폴더의 artifacts/beta01/에 로컬 보관한다.
+기준 f77b59d · experimental/winui3 · winui/ 범위. Electron 1.2.1, WPF 설치 프로젝트, Android 및 기존 WinUI 배포본을 보존했다. GitHub 릴리스 게시·푸시 및 정식 출시 결정은 하지 않았다.
 
-## 기능 비교
+## 실행 및 배포
 
-비교 근거는 ../desktop/src의 main.ts, types.ts, ui.tsx, queue.ts, media.ts, mp4.ts, music*.ts, cover-editor.tsx 및 WinUI의 MainWindow, DownloadManager, State, MediaService, Music, MusicEditor, Cover, Conversion이다. 아래 분류는 구현 범위에 대한 판단이며 개별 실측은 별도 기재한다.
+- artifacts/Media-Downloader-Setup-2.0.0-rc01-x64.exe · 276,000,968바이트 · SHA-256 c11b5fe65358cd4fda522a86e324a172447601679edcb7e26ba4fca58ee996f7
+- artifacts/Media-Downloader-WinUI-2.0.0-rc01-x64.zip · 240,348,843바이트 · SHA-256 17dcd37629956b1eb7a781fd41ec5a882ffdc3a0ccdb332c3c72902b60c0ccc6
+- artifacts/2.0.0-rc01/Release-x64/MediaDownloader.WinUI.exe · 663,040바이트. 포터블은 폴더 전체가 필요하다. ZIP 527개 파일을 열어 개수와 파일별 SHA-256을 Release 폴더와 대조했다.
+- artifacts/winui-update.json · 621바이트 · SHA-256 38f38ce3e44a70b9b1423efa4c7b79153a8e17bd52e9f74a564aebaa5e363721
+- artifacts/winui-update.json.sig · 64바이트 · SHA-256 cb5091fc39cb18b414f286709c04cd0dd5864f5fcd3bb10ecb4fdbd4e0660347
+- 제거 프로그램은 Burn이 등록하는 캐시된 동일 번들이다. Windows 설치된 앱 또는 같은 설치 EXE의 제거 화면을 이용한다. 개별 MSI 또는 SetupUi.exe 단독 배포는 지원하지 않는다.
+- 설치형과 ZIP에 대한 매니페스트는 기존 DPAPI 보호 키로 Ed25519 서명했다. Windows Authenticode 코드 서명은 적용하지 않았다. 최초 EXE를 직접 실행할 때 SmartScreen 경고가 나타날 수 있다.
 
-| 영역 | 판정 | 근거와 차이 |
+## 기존 설치기와의 비교
+
+기존 desktop/wpf-setup의 BurnApp, InstallLocation, Bundle, Package와 AppFiles를 기반으로 네이티브 부트스트래퍼 및 MSI 트랜잭션을 재사용했다. 설치 UI는 installer/에서 WinUI 3 XAML, C#, .NET 10, Windows App SDK 1.8.260921001, Mica, 시스템·라이트·다크, 네이티브 제목 표시줄 및 PerMonitorV2로 이식했다. 본문 테마와 제목 표시줄의 OS 테마는 다를 수 있다.
+
+Microsoft Learn의 unpackaged 배포 문서(https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/unpackage-winui-app)에서 Windows App SDK 1.5 이상 self-contained PublishSingleFile 지원을 확인했다. rc01은 PublishSingleFile을 중첩하지 않고 Wix 7.0.1 Burn이 자체 포함 WinUI UI와 내장 CAB MSI를 한 EXE에 묶는다. 별도 .NET 또는 App SDK 설치 단계를 넣지 않았다. 기존에 설치된 SDK가 없는 PC는 확보하지 못했다.
+
+현재 사용자 기본 경로는 %LOCALAPPDATA%/Programs/Media Downloader WinUI, 모든 사용자 설치는 Program Files의 전용 폴더다. 설치 UI 매니페스트는 asInvoker이며 Burn이 패키지 적용에 필요한 권한을 처리한다. 승격 상태의 UI에서는 앱 자동 실행을 차단한다. 기존 DesktopInstaller 키와 WinUIInstaller 키, 제품 ID, 바로가기를 분리했다. 기존 경로와 중첩, 비어 있지 않은 새 설치 위치, 시스템 폴더, 연결 경로를 검사한다. 페이로드는 빌드 시 전용 게시 폴더로 제한하며 연결 파일을 거부한다. 검증과 복사·롤백을 Burn 및 MSI에 맡긴다. 진행률은 엔진 단계와 전체 진행 이벤트 기준이다. 독립적인 압축 해제 바이트와 복사 바이트 카운터는 제공하지 않는다. UI 자체가 압축 해제되는 초기 구간에는 창이 없다.
+
+## 실제 검증
+
+Windows x64 빌드 26300, 2560×1600, 175%, DPI 168, PerMonitorV2. Sandbox 명령을 사용할 수 없어 동일 PC의 별도 경로 artifacts/rc01/installed 및 fresh, MD_WINUI_TEST_PROFILE=1 설정을 사용했다. 사용자 단위 MSI·Burn 등록과 바로가기는 실제 Windows 프로필에서 생성 후 제거했다. 기존 Electron 앱을 감지했고 자동 제거하지 않았다. 각 시나리오 기본 1회이며 시간은 평균값이 아니다.
+
+| 항목 | 결과 | 근거 |
 |---|---|---|
-| 관리자·상태 필터 | 구현 방식이 다름 | React 대신 NavigationView, ListView, 좁은 창 전용 필터 |
-| 단일·여러 링크 | 구현 방식이 다름 | 일괄 분석 후 개별 품질과 선택 지정, 중복 ID 차단 |
-| 분석·품질 | 동일하게 구현 | yt-dlp, MP4 최고 및 해상도, MP3 128/192/256/320, 저장 직전 재조회 |
-| 고급 옵션 | 부분적으로 구현 | 파일명·호환 모드 지원. 다운로드 호환 변환 GPU 선택 미이식 |
-| 병렬 다운로드 | 구현 방식이 다름 | Electron queue.ts는 실행 작업 중 다음 작업 차단, WinUI 1~4개 |
-| 영구 대기열 | 부분적으로 구현 | 대기·중단 복원과 백업. Electron의 저장 직후 receipt 기반 중복 방지와 완료·실패 목록 영속성은 미이식 |
-| 기록 | 구현 방식이 다름 | 검색·열기·링크·삭제, Electron 가져오기 기록은 URL 없음 |
-| 자동 음악 정보 | 부분적으로 구현 | 서비스 조회와 보수적 자동 선택, 장애 안내. 실제 유일 매칭 미확인 |
-| 음악·커버 편집 | 부분적으로 구현 | 저장한 MP3 편집, 수동·자동 크롭 및 로컬 이미지. 대기 항목별 Electron 음악 초안 미이식 |
-| 파일 변환 | 구현 방식이 다름 | MP4 복사/호환, MP3 추출, 순차 목록, 취소. 변환 목록은 세션 전용 |
-| GPU | 환경 제한으로 검증 불가 | 로컬 변환 QSV 확인. NVENC·AMF 실제 인코딩 불가 |
-| 설정 | 부분적으로 구현 | 폴더·품질·테마·병렬 수·음악 설정. 사이드바 수동 상태 이전 없음 |
-| 오류·편의 | 부분적으로 구현 | 오류·취소·재시도, 작업 폴더 복구. Windows 완료 알림 등 완전 동등성 미확보 |
-| 설치·자동 업데이트 | 미이식 | rc01 범위 |
+| 빌드 | 메인 Debug 경고·오류 0, Release x64, WinUI 설치기 Release, MSI 및 단일 EXE 생성 | build.log, setup-final.log |
+| 이전 설치 | beta01 게시 폴더를 검증용 MSI 2.0.20001로 묶어 사용자 단위 설치 | fixture.log. 기존 beta01은 ZIP만 있었으므로 모의 이전 설치 패키지를 사용 |
+| 업데이트 취소 | 적용 중 취소, 0x80070642 및 롤백 성공. 복구된 beta01 앱 실행 | cancel.log 및 rollback 로그 |
+| 업데이트 인계 | 검증한 EXE에 -passive MDUpdateParent를 전달하고 beta01 테스트 창을 정상 종료. 이전 경로 유지, 2.0.30001 적용, 실제 rc01 재실행 | handoff.log, 재실행 PID 33480, DLL 제품 버전 확인 |
+| 복구 | 테스트 사본의 brand.svg를 따로 이동한 뒤 같은 버전 복구, 원래 SHA-256 일치 | repair.log |
+| 제거 | 설치된 앱 등록 명령으로 WinUI 제거 확인창 실행, 기본 보존 상태 확인, 종료 코드 0. 제품 키·설치 EXE·ARP 제거 | remove.log. 비관리 파일 rc01-sentinel.txt 보존 |
+| 새 설치 및 재실행 | 제거 후 새 경로로 재설치, 시작 메뉴 및 바탕 화면 바로가기, 실행하고 마침 후 앱 응답 확인 | fresh.log, PID 28656 |
+| 정리 | 새 설치도 자동 제거, 두 바로가기 및 등록 해제 확인 | cleanup.log. 테스트 설정 SHA-256 전후 CB332111D7C6D94F8E37D9D613413C5E43F5E9AF7CF57D4F9093FE258481B74E |
+| 데이터 보호 | 가져오기 중 쓰기 실패를 주입해 백업 복원 확인. 최종 파일 이동 직후 대기열 갱신 전의 상태를 구성해 복원 시 재다운로드 없이 기록 한 건 확인 | tests/RcChecks.cs, tests/rc-checks.ps1 |
+| 미디어 | URL 검증, 취소, 공간 부족 조건, 손상 대기열, 영상 패킷 동일성 1080p60·4K30·4K60 HDR, HDR → SDR, CPU·Intel QSV, MP3 192/128, 임시 파일 정리 통과 | regression.log, 합성 패턴. NVIDIA/AMD 장치 이용 불가 |
 
-## 변경과 복구 검증
+실행 로그와 PNG는 로컬 artifacts/rc01/에 보관한다. light.png, dark.png, progress.png, finished.png, upgrade.png, update-settings.png, repair.png, remove.png, removed.png를 확인할 수 있다. 캡처한 업데이트 화면은 업데이트 옵션 및 앱 설정이다.
 
-- Windows Job Object의 마지막 핸들이 닫힐 때 미디어 하위 프로세스도 종료한다. 임시 경로는 사용자 프로필 work에 실행 중 잠긴 파일로 등록한다. 재시작 시 사용 중인 작업을 제외하고 명명 규칙에 맞는 경로만 정리한다. 알 수 없는 파일·하위 폴더·링크를 발견하면 해당 폴더를 보존한다. 강제 종료와 파일 이동 사이의 모든 경우에 대한 트랜잭션 보장은 없다.
-- 실사용 프로필을 대신해 TestsBeta01과 테스트 경로를 사용했다. NASA Earthrise 단일 영상의 두 URL 및 잘못된 주소를 여러 링크로 분석해 유효 항목 1개, 중복, 실패를 확인했다. 서로 다른 유효 영상 여러 개의 UI 일괄 등록은 미검증.
-- track-137.mp4.part 523,264바이트 시점에 해당 베타 테스트 앱만 강제 종료했다. 직계 자식 프로세스 잔존 없음. 재실행 시 완료 0, 진행 0, 대기 1, 임시 작업 폴더 0. 다시 취소하고 재시도를 누르자 완료 1, 진행 0, 대기 0으로 저장됐다. batch.png, restored.png, resumed.png 참조.
-- tests/MediaChecks의 convert --beta 검사에서 URL 검증, 프로세스 취소, 256 MiB 여유 공간 조건의 모의 부족 입력, 손상된 pending 복원 순서, 유니코드 파일 및 316자 경로의 충돌 회피, 파일을 저장 폴더로 지정한 오류, 복사 중 크기 변경 거부, 원본 해시와 임시 파일 정리를 확인했다. 실제 디스크 고갈·ACL 거부는 미검증.
-- network.log에서 분석 6.76초, MP3 192와 MP4 360p 저장, 실제 수신 중 취소와 정리, 연결 실패 전달, 같은 한글 이름으로 병렬 원본·호환 저장(12.45초), 기록 복원과 삭제 후 미디어 보존 통과.
+## 업데이트 검증과 제한
 
-## 데이터 이전
+기존 Electron의 releases.ts와 공개 키를 참고했다. GitHub jstetgse/Media-Downloader-Releases의 최근 릴리스 30개에서 초안 제외, 정식/시험판 채널과 alpha < beta < rc < 정식, 숫자 순위를 적용한다. WinUI용 파일명과 스키마 2를 구분한다. HTTPS 호스트 제한, Ed25519 서명, 버전·파일명·크기와 SHA-256, 실행 직전 해시 재검사를 적용한다. 파일 수신 취소 시 부분 파일을 정리한다. 미디어 작업 중 설치를 시작하지 않는다. 포터블은 검증한 ZIP을 새 폴더에 풀도록 안내한다. Windows 설치형만 설치기 인계와 재실행을 지원한다.
 
-- 설정 → 가져올 폴더 선택 → Electron settings.json 및 선택 사항인 download-queue.json을 복사한 폴더 → 미리보기 → 가져오기. 취소가 기본값이다. 사용자 프로필 자동 탐색이나 무인 이전은 하지 않는다.
-- Electron RecordItem.id는 작업 식별자다. 가져온 기록의 영상 주소와 품질을 추측하지 않는다. 기존 미디어 경로를 참조하며 가져오기 이후 해당 기록에서 음악을 편집하면 연결된 파일 자체가 변경된다.
-- tests/BetaChecks.cs에서 Electron 스키마에 맞춘 격리된 샘플과 복제 MP3를 생성했다. 경로·테마·동의한 음악 설정과 유효한 기록 1개 및 대기 작업 1개를 확인했다. 중복·비호환·완료 등 5개 제외, 재시도 시 추가 0개, 원본 3개 SHA-256 불변. 실사용자 프로필은 읽거나 수정하지 않았다. 실제 앱에서 폴더 선택과 승인을 거쳐 동일 수량을 가져왔고, 재실행 후 작업은 대기에 남았다. settings.png, import.png, history.png 참조.
-- 로컬 고정 디스크에 한정한다. 외장·네트워크 폴더, 게시 작업, 음악 초안, 업데이트 설정 등은 건너뛴다. 변환별 설정은 Electron Settings에 저장되지 않는다. 이전 WinUI JSON을 backup- 폴더에 보관한다. 여러 JSON을 한 트랜잭션으로 교체하지 않으므로 쓰기 오류 시 부분 적용될 수 있다. 백업 복원은 수동이며 실사용 환경 이전은 미검증.
+tests/rc-checks.ps1 -Updates는 별도 컴파일한 클라이언트 사본의 현재 버전만 beta01로 바꿔 검증용 HTTP 응답을 주입한다. 정식 채널 RC 제외, 버전 순위, 서명 변조 거부, 정상 서명, 잘못된 크기/해시 거부, 수신 취소, 정상 EXE 다운로드와 100% 진행률을 확인했다. 검증한 파일을 실제 인계에 사용했다. 기존 beta01은 자동 업데이트 UI가 없으므로 인계 호출은 테스트 스크립트가 수행했다. 실제 GitHub에서 앱 버튼부터 설치까지 연결한 온라인 검증은 미실시다.
 
-## 음악·커버
+## 용량 및 성능
 
-- 네트워크 오류와 매칭 불확실 안내를 분리했다. MusicBrainz 503/429는 기존 1회 재시도 제한을 유지한다. 이번 실제 메타데이터 검색은 자동 후보 0건으로 끝났다. 정식 앨범의 유일 매칭·Cover Art Archive 연계 성공 및 503 재현은 미확인이다.
-- 태그 저장·커버 제거·교체·미리보기와 APIC 일치 통과. 오디오 SHA-256 전후 동일 594ecfc643e362285d3e938a8348d9833bbc56895f1b11803f70910799717899.
-- 별도 복제본에서 네이티브 로컬 이미지 선택기와 수동 크롭 1.5배를 조작하고 저장했다. 480×480 JPEG 삽입을 확인했다. 오디오 전후 eadbeaf74c36e2737f6777cd6dba30d4d82dee418238455c3f4304a018a4d3e2. 위치 조절은 엔진에서 x=0.25, y=0.75 확인, UI에서 각 축 이동은 별도 미검증. cover.png 참조.
+| 항목 | 측정값 |
+|---|---:|
+| 기존 Electron v1.2.1 WPF EXE | 318,626,235 B |
+| 신규 Setup EXE | 276,000,968 B (약 13.4% 감소) |
+| 설치 페이로드 MSI | 203,088,420 B |
+| 설치 UI 게시 폴더(PDB 제외) | 226,363,671 B |
+| UI와 메인 앱에서 경로·해시가 같은 파일 | 223,236,027 B |
+| 설치 중 .ba 임시 폴더 | 226,738,807 B |
+| 설치된 앱 파일 | 569,978,271 B (캐시 및 사용자 데이터 제외) |
+| Burn 시작 → 감지 시작 | 약 8초 |
+| 새 설치 클릭 → 완료 관측 | 8.92초 |
+| 업데이트 / 복구 / 제거 Apply | 18초 / 16초 / 7초 |
+| 설치 UI 진행 중 작업 세트 / Private Bytes | 219,136,000 / 111,349,760 B |
+| 설치 후 앱 3초 시점 작업 세트 / Private Bytes | 206,811,136 / 108,638,208 B |
 
-## 변환과 GPU
+설치기 메모리는 SetupUi 프로세스이며 msiexec 등 전체 트리를 포함하지 않는다. .ba는 한 시점 크기다. 전체 임시 디스크 피크나 Windows Installer 캐시 총량은 측정하지 않았다. 배포 파일이 줄었어도 설치 후 Windows 패키지 캐시와 복구용 파일 때문에 실제 디스크 점유는 앱 폴더 크기를 초과한다. 옵션의 600 MiB는 대상 드라이브 앱 파일 기준이며 시스템 드라이브 캐시 여유도 필요하다.
 
-- 실제 다중 선택기로 HDR·SDR 두 파일을 등록해 순차 완료했다. 추가 HDR 변환 중 창을 닫고 종료를 승인한 뒤 프로세스 종료와 임시 파일 정리를 확인했다. conversion.png 참조.
-- 드롭 이벤트 수신 영역을 투명 배경으로 채우고 자식이 처리한 이벤트도 수신하도록 수정했다. 비동기 파일 획득에 deferral을 사용한다. 최초 자동화에서는 원본 창에서 키 상태 0으로 즉시 놓기가 발생했다. 드래그 원본 테스트 도구가 대상 도착까지 유지하도록 수정 후 Windows OLE FileDrop 효과 Copy, 전체 2·대기 2 확인. 탐색기 실물 마우스 조작과는 구분한다. drop.png 참조.
-- 로컬 합성 패턴과 무음 트랙 사용. 4K30 SDR 0.37초, 4K60 10비트 HEVC PQ 0.18초, 1080p60 SDR 0.23초 복사. 세 입력 모두 영상 패킷 SHA-256 일치 및 출력 FFprobe 검사 통과. HDR → 1080p30 BT.709 4.08초. 원본 촬영 영상·Dolby Vision 미확인.
-- 6초 1080p60 CPU H.264 2.18초, QSV 2.12초. 짧은 1회 결과로 GPU 우위를 단정하지 않는다. MP3 192/128 변환과 변환 취소 통과. NVENC·AMF는 하드웨어 검사 통과 불가로 보류했다.
+## 정식 출시 전 확인
 
-## 성능과 호환성
-
-같은 PC, tests/benchmark.ps1 -Runs 1, 창 감지까지 경과 시간과 유휴 프로세스 트리 합계. Electron은 별도 사용자 디렉터리, WinUI는 각각 분리된 테스트 프로필이다. 아래는 버전별 1회 관측이며 평균이 아니다. beta01은 마지막 드롭 처리 수정 전 Release의 수치다. 최종 패키지 크기는 수정 후 측정했다.
-
-| 버전 | 시작 ms | Working Set MiB | Private Bytes MiB | 유휴 CPU | 배포 바이트 | 해제 바이트 |
-|---|---:|---:|---:|---:|---:|---:|
-| Electron 1.2.1 | 1724.0 | 427.97 | 247.04 | 0.00% | 220003767 포터블 / 318626235 설치형 | 718700448 |
-| alpha06 | 636.7 | 197.35 | 105.20 | 0.00% | 240117887 ZIP | 569471205 |
-| beta01 | 598.8 | 195.89 | 105.73 | 0.00% | 240127328 ZIP | 569490192 |
-
-beta01 유휴 작업 세트는 이번 Electron 측정 대비 약 54.2% 낮다. alpha06 대비 작업 세트는 1.46 MiB 낮고 Private Bytes는 0.53 MiB 높다. 각 앱은 압축 해제한 실행 파일로 측정했다. 배포 형식은 서로 다르다.
-
-- active.json의 beta01 재시도 세션 중 작업 세트 최대 표본에서 분석 577.31 / 418.77 MiB, CPU 10.528%, 수신 536.68 / 379.03 MiB, CPU 2.028% (Working Set / Private Bytes, 하위 프로세스 포함). 변환 종료 시험 중 한 시점 앱 342.30 / 208.17 MiB, FFmpeg 635.92 / 807.04 MiB. 변환 CPU와 다른 두 버전의 동일 작업 단계별 비교 미실시.
-- memory.log의 기록 화면 → 편집 중 → 저장 후 → 두 번째 편집 → 닫은 후 작업 세트 약 293 → 305 → 306 → 310 → 310 MiB, Private Bytes 167 → 174 → 175 → 179 → 179 MiB. 모든 표본에서 응답했다. 강제 GC 없이 한 세션 내 두 차례 사용했다. 증가가 지속되는지, 누수인지 판단할 수 없다. 이전 4211.19 MiB 이상값은 원인 미확정이다. 장시간 부하 시험은 미실시.
-- 2560×1600, 175%, 일반·최대화·좁은 창, 시스템·다크·라이트, 프로세스와 창 PerMonitorV2 및 DPI 168 확인. 최종 EXE 내장 XML의 true/pm, PerMonitorV2, PerMonitor 확인. Mica와 DIP 기반 레이아웃 유지. narrow.png와 about.png 참조. 다른 배율, FHD, 다중 모니터 및 별도 PC는 미검증. Windows 디스플레이 설정이나 드라이버를 변경하지 않았다.
-
-## 빌드 및 판정
-
-Debug x64 경고·오류 0, Release x64 게시 폴더 생성, 실제 WinUI 실행 성공. 실행 파일은 artifacts/2.0.0-beta01/Release-x64/MediaDownloader.WinUI.exe (663040바이트)이며 동봉된 런타임·도구가 필요하다. artifacts/Media-Downloader-WinUI-2.0.0-beta01-x64.zip의 파일 525개를 모두 읽어 Release와 상대 경로, 개수, SHA-256을 대조했다.
-
-ZIP SHA-256: c864421bbb27e375041477aed94b0756a60bac497a7ca504ad470de45752a705
-
-rc01의 설치·업데이트 통합 개발은 진행 가능하다. Electron을 기본 배포판으로 대체하는 결정은 보류한다. 깨끗한 별도 PC, 저장 직후 강제 종료 중복 방지, 이전 부분 실패 복구, 정식 앨범 매칭 및 장시간 안정성 검증이 우선이다. Git 커밋은 experimental/winui3에서 git log -1 -- winui/REPORT.md 로 확인한다.
+- 다른 PC와 런타임 미설치 환경, 모든 사용자 설치·관리자 권한 부족·UAC 승인 및 취소, 전원 중단과 잠금 파일 재부팅 복구는 미검증이다.
+- 사용자가 명시적으로 선택한 프로필 삭제는 현재 사용자 기본 JSON 네 개에만 적용한다. 백업과 미디어는 남긴다. 실데이터 삭제 옵션은 실행하지 않았다.
+- 복구 검증은 제어된 예외 및 저장 경계 상태 재현이다. 강제 전원 차단과 복합 디스크 장애를 검증하지 않았다. 다운로드 저장 전 SHA-256을 계산하므로 대용량 파일에서 추가 읽기 시간이 생긴다.
+- beta01에서 확인한 실제 온라인 영상 다운로드·커버 편집·MusicBrainz는 이번 rc01에서 다시 전부 시험하지 않았다. 업데이트 다운로드 중 사용자 작업 보호의 전체 UI 조합도 미검증이다.
+- 실제 rc01 후속 버전의 서명 릴리스, Windows 코드 서명, 최신 배포 서버 상태 확인이 남았다. 정식 출시 및 GitHub 게시 승인 전이다.

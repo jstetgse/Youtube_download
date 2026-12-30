@@ -13,12 +13,14 @@ public sealed class Preferences
     public int Parallelism { get; set; } = 1;
     public bool AutoTags { get; set; }
     public int Artwork { get; set; }
+    public bool CheckUpdates { get; set; } = true;
+    public bool Preview { get; set; }
     public int Theme { get; set; }
 }
 
 public static class StateStore
 {
-    public static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("MD_WINUI_TEST_PROFILE") == "1" ? "MediaDownloader.WinUI.Experimental.TestsBeta01" : "MediaDownloader.WinUI.Experimental");
+    public static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("MD_WINUI_TEST_PROFILE") == "1" ? "MediaDownloader.WinUI.Experimental.TestsRC01" : "MediaDownloader.WinUI.Experimental");
     private static readonly string SettingsPath = Path.Combine(DirectoryPath, "settings.json");
     public static Preferences Load()
     {
@@ -36,6 +38,7 @@ public static class StateStore
 
 public sealed class DownloadJob(VideoInfo video, string format, int quality, string folder) : INotifyPropertyChanged
 {
+    public Guid Id { get; init; }=Guid.NewGuid();
     public VideoInfo Video { get; } = video;
     public string Format { get; } = format;
     public int Quality { get; } = quality;
@@ -116,12 +119,13 @@ public class HistoryStore(string directory)
 
 public record Pending(VideoInfo Video, string Format, int Quality, string Folder, string Name, bool Compatible, bool AutoTags, int Artwork)
 {
+    public Guid Id { get; init; }=Guid.NewGuid();
     public DownloadJob Restore()
     {
         if (Video == null || Video.Id == null || !System.Text.RegularExpressions.Regex.IsMatch(Video.Id, "^[a-zA-Z0-9_-]{11}$") ||
             Format is not ("MP4" or "MP3") || string.IsNullOrEmpty(Folder) || !Path.IsPathFullyQualified(Folder) ||
             Quality < 0 || Quality > 2160 || Name == null || Video.Tracks == null) throw new JsonException();
-        return new(Video, Format, Quality, Folder) { CustomName = Name, Compatible = Compatible, AutoTags = AutoTags, Artwork = Artwork };
+        return new(Video, Format, Quality, Folder) { Id = Id, CustomName = Name, Compatible = Compatible, AutoTags = AutoTags, Artwork = Artwork };
     }
 }
 
@@ -133,13 +137,17 @@ public sealed class PendingStore(string directory) : IDisposable
     {
         Directory.CreateDirectory(directory);
         lease = File.Open(path + ".lock",FileMode.OpenOrCreate,FileAccess.Write,FileShare.None);
+        CommitGuard.Recover(directory);
         foreach (var file in new[] { path, path + ".bak" })
         {
             if (!File.Exists(file)) continue;
             try
             {
                 var saved = JsonSerializer.Deserialize<Pending[]>(File.ReadAllBytes(file)) ?? throw new JsonException();
-                return saved.Select(row => row?.Restore() ?? throw new JsonException()).ToArray();
+                var jobs=saved.Select(row => row?.Restore() ?? throw new JsonException()).ToArray();
+                var pending=jobs.Where(j=>!CommitGuard.Completed(directory,j)).ToArray();
+                if(pending.Length!=jobs.Length) Save(pending);
+                return pending;
             }
             catch (JsonException) { File.Move(file, file + ".bad-" + Guid.NewGuid().ToString("N")); }
         }
@@ -148,7 +156,7 @@ public sealed class PendingStore(string directory) : IDisposable
     public void Save(IEnumerable<DownloadJob> jobs)
     {
         if (lease == null) throw new IOException("다른 창에서 대기열을 사용 중입니다.");
-        var rows = jobs.Select(j => new Pending(j.Video, j.Format, j.Quality, j.Folder, j.CustomName, j.Compatible, j.AutoTags, j.Artwork));
+        var rows = jobs.Select(j => new Pending(j.Video, j.Format, j.Quality, j.Folder, j.CustomName, j.Compatible, j.AutoTags, j.Artwork){Id=j.Id});
         var bytes = JsonSerializer.SerializeToUtf8Bytes(rows, new JsonSerializerOptions { IgnoreReadOnlyProperties = true });
         foreach (var target in new[] { path, path + ".bak" })
         {

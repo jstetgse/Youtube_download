@@ -2,8 +2,8 @@ param([string]$Dotnet='dotnet',[Parameter(Mandatory)][string]$ToolsDirectory)
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
 $tools=[IO.Path]::GetFullPath($ToolsDirectory)
-$release=Join-Path $root 'artifacts/2.0.0-beta01/Release-x64'
-$zip=Join-Path $root 'artifacts/Media-Downloader-WinUI-2.0.0-beta01-x64.zip'
+$release=Join-Path $root 'artifacts/2.0.0-rc01/Release-x64'
+$zip=Join-Path $root 'artifacts/Media-Downloader-WinUI-2.0.0-rc01-x64.zip'
 $env:NUGET_PACKAGES=Join-Path $root '.nuget'
 $env:DOTNET_CLI_HOME=Join-Path $root '.dotnet'
 foreach($name in 'yt-dlp','ffmpeg','ffprobe','deno'){

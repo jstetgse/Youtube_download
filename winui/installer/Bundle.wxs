@@ -1,0 +1,21 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Bundle Id="MediaDownloader.WinUI.Bundle" Name="Media Downloader WinUI" Manufacturer="Media Downloader"
+          Version="$(var.InstallerVersion)" IconSourceFile="../icon.ico" DisableModify="yes" Compressed="yes">
+    <Variable Name="InstallFolder" Type="string" Value="" Persisted="yes" />
+    <Variable Name="DesktopShortcut" Type="numeric" Value="0" Persisted="yes" />
+    <Variable Name="MenuShortcut" Type="numeric" Value="1" Persisted="yes" />
+    <BootstrapperApplication SourceFile="$(var.UiRoot)/SetupUi.exe">
+      <Payloads Include="$(var.UiRoot)\**">
+        <Exclude Files="$(var.UiRoot)\SetupUi.exe" />
+        <Exclude Files="$(var.UiRoot)\**.pdb" />
+      </Payloads>
+    </BootstrapperApplication>
+    <Chain>
+      <MsiPackage Id="MediaDownloaderMsi" SourceFile="$(var.MsiPath)" Visible="no">
+        <MsiProperty Name="INSTALLFOLDER" Value="[InstallFolder]" />
+        <MsiProperty Name="ADD_DESKTOP" Value="[DesktopShortcut]" />
+        <MsiProperty Name="ADD_MENU" Value="[MenuShortcut]" />
+      </MsiPackage>
+    </Chain>
+  </Bundle>
+</Wix>

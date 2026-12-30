@@ -13,7 +13,7 @@ namespace MediaDownloader;
 public sealed partial class MainWindow : Window
 {
     private readonly MediaService media = new(Path.Combine(AppContext.BaseDirectory, "tools"));
-    private readonly Preferences preferences = StateStore.Load();
+    private Preferences preferences = StateStore.Load();
     private readonly ObservableCollection<DownloadJob> jobs = [];
     private readonly ObservableCollection<DownloadJob> visibleJobs = [];
     private string queueFilter = "all";
@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window
             var unfinished = jobs.Where(j => j.Waiting || j.IsInProgress && j.Phase != "취소 중").ToArray();
             pending.Save(unfinished);
             storedJobs = unfinished.Length > 0;
+
         }
         catch (Exception ex) { Error("대기열 저장 실패 · " + ex.Message); }
     }
@@ -84,6 +85,7 @@ public sealed partial class MainWindow : Window
         {
             try { TemporaryLease.Recover(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             foreach (var restored in pending.Load()) jobs.Add(restored);
+            preferences=StateStore.Load();
             ownsQueue = true;
         }
         catch (Exception ex) { Error("이 창은 대기열 복원 및 저장을 사용할 수 없습니다. " + ex.Message); }
@@ -99,6 +101,7 @@ public sealed partial class MainWindow : Window
         Root.ActualThemeChanged += (_, _) => UpdateTitleBar();
         UpdateTitleBar();
         UpdateSettings();
+        InitUpdates();
         initializing = false;
         UpdateQueue();
         SetFilter("all");
@@ -377,13 +380,22 @@ public sealed partial class MainWindow : Window
         try
         {
             string actual = "", note = "";
-            var path = await media.DownloadAsync(job.Video, job.Format, job.Quality, job.Folder, progress, token.Token, job.CustomName, job.Compatible, job.AutoTags, job.Artwork, (a,n) => (actual,note) = (a,n));
+            var path = await media.DownloadAsync(job.Video, job.Format, job.Quality, job.Folder, progress, token.Token, job.CustomName, job.Compatible, job.AutoTags, job.Artwork, (a,n) => (actual,note) = (a,n), ownsQueue ? job.Id : null);
             job.Finish("완료", note + " " + Path.GetFileName(path), path);
             EditHistory(rows => rows.Insert(0, new(job.Title, job.Video.Id, job.Format, job.Quality, DateTimeOffset.Now, new FileInfo(path).Length, path) { Actual = actual }));
         }
         catch (OperationCanceledException) { job.Finish(token.IsCancellationRequested ? "취소됨" : "실패", token.IsCancellationRequested ? null : "시간 제한 초과"); }
         catch (Exception ex) { job.Finish("실패", ex.Message); }
-        finally { active.Remove(job); Pump(); }
+        finally
+        {
+            active.Remove(job);
+            Pump();
+            if(ownsQueue && job.IsCompleted && !shuttingDown)
+            {
+                try { File.Delete(CommitGuard.ReceiptPath(StateStore.DirectoryPath,job.Id)); }
+                catch (IOException) {} catch (UnauthorizedAccessException) {}
+            }
+        }
     }
     private void RemoveWaiting(object sender, RoutedEventArgs e)
     {

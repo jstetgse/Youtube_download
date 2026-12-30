@@ -112,7 +112,7 @@ public sealed class MediaService
     {
         if (available - 256L * 1024 * 1024 < needed) throw new IOException("저장 공간이 부족합니다. 256 MiB 이상의 여유 공간이 필요합니다.");
     }
-    public async Task<string> DownloadAsync(VideoInfo info, string format, int quality, string folder, IProgress<MediaProgress> progress, CancellationToken token, string customName = "", bool compatible = false, bool autoTags = false, int artwork = 0, Action<string,string>? details = null)
+    public async Task<string> DownloadAsync(VideoInfo info, string format, int quality, string folder, IProgress<MediaProgress> progress, CancellationToken token, string customName = "", bool compatible = false, bool autoTags = false, int artwork = 0, Action<string,string>? details = null, Guid? commitId = null)
     {
         Directory.CreateDirectory(folder);
         var drive = new DriveInfo(Path.GetPathRoot(folder)!);
@@ -215,7 +215,7 @@ public sealed class MediaService
             for (int i = 0; ; i++)
             {
                 var path = Path.Combine(folder, stem + (i == 0 ? "" : $" ({i})") + extension);
-                try { File.Move(output, path); return path; } catch (IOException) when (File.Exists(path)) { }
+                try { if(commitId is Guid id) await CommitGuard.Move(output,path,id,ct); else File.Move(output, path); return path; } catch (IOException) when (File.Exists(path)) { }
             }
         }
         finally { try { Directory.Delete(work, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
