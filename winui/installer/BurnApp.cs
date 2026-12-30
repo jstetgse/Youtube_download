@@ -23,6 +23,9 @@ internal sealed class BurnApp : BootstrapperApplication
     private string? logPath;
     private int updateParent;
     private bool restartApp;
+#if ELECTRON_BRIDGE
+    private ElectronUpgrade? transition;
+#endif
 
     [MTAThread]
     private static void Main() => ManagedBootstrapperApplication.Run(new BurnApp());
@@ -55,6 +58,9 @@ internal sealed class BurnApp : BootstrapperApplication
             application = new App(InitializeWizard);
         });
         if (restartApp && exitCode != 3010) RelaunchInstalled();
+#if ELECTRON_BRIDGE
+        transition?.Finish(exitCode,installPath);
+#endif
         engine.Quit(exitCode);
     }
 
@@ -80,6 +86,17 @@ internal sealed class BurnApp : BootstrapperApplication
                     var parent = command.ParseCommandLine().Variables.FirstOrDefault(pair => pair.Key == "MDUpdateParent").Value;
                     if (parent is not null)
                     {
+#if ELECTRON_BRIDGE
+                        if(current==null && legacy!=null)
+                        {
+                            transition=new ElectronUpgrade(legacy);
+                            if(!int.TryParse(parent,out updateParent)||updateParent<=0)throw new InvalidOperationException();
+                            await transition.Prepare(updateParent,engine.GetVariableString("WixBundleOriginalSource"));
+                            if(cancelled){Fail(unchecked((int)0x80070642));return;}
+                            engine.Detect(Handle());
+                            return;
+                        }
+#endif
                         if (!int.TryParse(parent, out updateParent) || updateParent <= 0 ||
                             current is null || !Version.TryParse(version, out var updateVersion) || updateVersion <= current.Version)
                             throw new InvalidOperationException("현재 설치에 적용할 수 없는 업데이트입니다.");
@@ -171,6 +188,9 @@ internal sealed class BurnApp : BootstrapperApplication
                 throw new InvalidOperationException("진행 중인 작업을 마친 뒤 Media Downloader를 닫고 다시 시도하세요.");
             if (!removing)
             {
+#if ELECTRON_BRIDGE
+                if(transition!=null)desktop=transition.Desktop;
+#endif
                 installPath = Installation.Validate(path, current, legacy);
                 engine.SetVariableString("InstallFolder", installPath, false);
                 engine.SetVariableNumeric("MenuShortcut", menu ? 1 : 0);

@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../../MediaModels.cs;$(MSBuildThisFileDirectory)../../LegacyImport.cs;$(MSBuildThisFileDirectory)../../State.cs;$(MSBuildThisFileDirectory)../../CommitGuard.cs;$(MSBuildThisFileDirectory)Transfer.cs" />
+  </ItemGroup>
+</Project>

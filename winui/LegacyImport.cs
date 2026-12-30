@@ -9,6 +9,8 @@ public sealed class LegacyImport
     public string? Folder;
     public int? Theme;
     public bool? Tags;
+    public bool? CheckUpdates;
+    public int UnsupportedActive;
     public int Skipped;
     public List<SavedDownload> Records = [];
     public List<DownloadJob> Queue = [];
@@ -30,7 +32,7 @@ public sealed class LegacyImport
             new DriveInfo(path[..3]).DriveType == DriveType.Fixed;
     }
     static string Key(DownloadJob job) => JsonSerializer.Serialize(new {job.Video.Id,job.Format,job.Quality,job.CustomName,job.Compatible,job.Folder});
-    public static LegacyImport Preview(string directory,IEnumerable<SavedDownload> records,IEnumerable<DownloadJob> jobs)
+    public static LegacyImport Preview(string directory,IEnumerable<SavedDownload> records,IEnumerable<DownloadJob> jobs,string? selectedQueue=null)
     {
         var plan = new LegacyImport();
         using var doc = Read(Path.Combine(directory,"settings.json"));
@@ -41,6 +43,8 @@ public sealed class LegacyImport
         if (Local(folder) && Directory.Exists(folder)) plan.Folder = folder;
         plan.Theme = Text(settings,"theme") switch { "system"=>0,"light"=>1,"dark"=>2,_=>null };
         if (Yes(settings,"musicConsent")) plan.Tags = Yes(settings,"musicTagging");
+        if (settings.TryGetProperty("checkAppUpdates", out var check) && check.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            plan.CheckUpdates=check.GetBoolean();
         var seen = records.Select(r=>r.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (root.TryGetProperty("history",out var rows))
         foreach(var row in rows.EnumerateArray())
@@ -53,24 +57,25 @@ public sealed class LegacyImport
             var info = new FileInfo(path);
             plan.Records.Add(new(info.Name,"",format.ToUpperInvariant(),0,date,info.Exists ? info.Length : 0,path));
         }
-        var pathQueue = Path.Combine(directory,"download-queue.json");
+        var pathQueue = selectedQueue ?? Path.Combine(directory,"download-queue.json");
         if (!File.Exists(pathQueue)) return plan;
         using var queue = Read(pathQueue);
         if (queue.RootElement.GetProperty("schema").GetInt32()!=1) throw new InvalidDataException("지원하지 않는 대기열입니다.");
         var keys = jobs.Select(Key).ToHashSet();
         foreach(var row in queue.RootElement.GetProperty("rows").EnumerateArray())
         {
+            if(Text(row,"status") is not ("waiting" or "interrupted" or "running")){plan.Skipped++;continue;}
             var id = Text(row,"videoId");
             var dest = Text(row,"folder");
             var format = Text(row,"format");
             var raw = Text(row,"quality");
-            if (Text(row,"status") is not ("waiting" or "interrupted" or "running") || !Regex.IsMatch(id,@"^[A-Za-z0-9_-]{11}\z")
+            if (!Regex.IsMatch(id,@"^[A-Za-z0-9_-]{11}\z")
                 || Yes(row,"staging") || row.TryGetProperty("receipt",out _) || !Local(dest) || !Directory.Exists(dest)
                 || !row.TryGetProperty("options",out var opt) || Text(opt,"format")!=format || Text(opt,"quality")!=raw
                 || opt.TryGetProperty("music",out _) || Text(opt,"name").Length>180 || Text(opt,"mode") is not ("" or "original" or "compatible")
                 || !(format=="mp3" && raw is "128" or "192" or "256" or "320" ||
                      format=="mp4" && raw is "best" or "360" or "480" or "720" or "1080" or "1440" or "2160"))
-            { plan.Skipped++; continue; }
+            { plan.UnsupportedActive++; plan.Skipped++; continue; }
             var title = Text(row,"title");
             var job = new DownloadJob(new(id,title.Length>0 ? title : id,"Electron",0,[]),format.ToUpperInvariant(),raw=="best"?0:int.Parse(raw),dest)
                 { CustomName=Text(opt,"name"),Compatible=Text(opt,"mode")=="compatible" };

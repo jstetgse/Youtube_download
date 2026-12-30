@@ -3,8 +3,6 @@ using System.Text.RegularExpressions;
 
 namespace MediaDownloader;
 
-public record Song(string Title = "", string Artist = "", string Album = "", string AlbumArtist = "",
-    uint Year = 0, string Genre = "", uint Track = 0, uint Disc = 0, string Composer = "");
 public record Edition(string Id, Song Song, string Recording = "")
 {
     public override string ToString() => $"{Song.Artist} · {Song.Title} — {Song.Album} {Song.Year}";

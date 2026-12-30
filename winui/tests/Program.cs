@@ -4,6 +4,7 @@ using System.Diagnostics;
 if (args.Length < 2) throw new ArgumentException("Usage: MediaChecks <tools directory> <output directory> [authorized URL]");
 var service = new MediaService(Path.GetFullPath(args[0]));
 var folder = Path.GetFullPath(args[1]);
+if(args.Contains("--transfer")) { TransitionChecks.Run(folder); return; }
 if (args.Contains("--recovery") || args.Contains("--updates")) { await RcChecks.Run(folder,args.Contains("--updates")); return; }
 if (args.Contains("--tone-only")) { await ConversionChecks.Run(service,folder,true); return; }
 if (args.Length == 6 && args[2] == "automatic")

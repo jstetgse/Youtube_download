@@ -35,4 +35,14 @@
   </Target>
   <ItemGroup><PackageReference Include="WixToolset.BootstrapperApplicationApi" Version="7.0.1" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="transition/**/*.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(ElectronBridge)' == 'true'">
+    <DefineConstants>$(DefineConstants);ELECTRON_BRIDGE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ElectronBridge)' == 'true'">
+    <Compile Include="$(BridgeHashes)" />
+  </ItemGroup>
+  <Import Project="transition/Shared.targets" Condition="'$(ElectronBridge)' == 'true'" />
 </Project>
