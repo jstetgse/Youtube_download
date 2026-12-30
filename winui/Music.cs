@@ -74,7 +74,7 @@ public static class Music
                 !(uri.Host is "musicbrainz.org" or "coverartarchive.org" or "archive.org" or "i.ytimg.com" ||
                   uri.Host.EndsWith(".archive.org", StringComparison.Ordinal))) throw new IOException("지원하지 않는 이미지 주소");
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.UserAgent.ParseAdd("MediaDownloader/2.0.0-alpha05 (https://github.com/jstetgse/Media-Downloader-Releases)");
+            request.Headers.UserAgent.ParseAdd("MediaDownloader/2.0.0 (https://github.com/jstetgse/Media-Downloader-Releases)");
             using var response = await Client.SendAsync(request, token);
             if (response.Headers.Location is { } location && (int)response.StatusCode is >= 300 and < 400)
             {

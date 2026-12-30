@@ -10,7 +10,7 @@ internal sealed record ReleaseInfo(string version,string notes,Asset asset);
 
 internal sealed class ReleaseClient
 {
-    public const string VersionName="2.0.0-rc01";
+    public const string VersionName="2.0.0";
     const string Repo="jstetgse/Media-Downloader-Releases";
     const string Public="MCowBQYDK2VwAyEASv+YTfr2e+hFrGuPsuUZ7aV+wi3PiRdTZqbqFB8F2o8=";
     static readonly HttpClient Client=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=Timeout.InfiniteTimeSpan};

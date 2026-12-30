@@ -14,8 +14,10 @@
     <Platforms>x64</Platforms>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <FileVersion>2.0.0.30001</FileVersion>
-    <Version>2.0.0-rc01</Version>
+    <!-- MSI compares this against rc01 (2.0.0.30001) before removing the previous package. -->
+    <FileVersion>2.0.0.30003</FileVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Version>2.0.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;tests/**;installer/**;.nuget/**;.dotnet/**</DefaultItemExcludes>

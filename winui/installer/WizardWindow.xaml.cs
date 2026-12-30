@@ -185,7 +185,7 @@ public sealed partial class WizardWindow : Window
     {
         path=folder;
         ShowStep(3);
-        End(removed?"제거 완료":repair?"복구 완료":"설치 완료",restart?"Windows를 다시 시작해 주세요.":removed?"Media Downloader WinUI를 제거했습니다.":"Media Downloader 2.0.0-rc01을 사용할 수 있습니다.");
+        End(removed?"제거 완료":repair?"복구 완료":"설치 완료",restart?"Windows를 다시 시작해 주세요.":removed?"Media Downloader WinUI를 제거했습니다.":"Media Downloader 2.0.0을 사용할 수 있습니다.");
         if(removed && Erase.IsChecked==true)
         {
             try

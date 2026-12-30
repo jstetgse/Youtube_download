@@ -1,4 +1,4 @@
-param([string]$ReleaseFolder=(Join-Path $PSScriptRoot 'artifacts/per-user'))
+param([string]$ReleaseFolder=(Join-Path $PSScriptRoot 'artifacts/stable'))
 $ErrorActionPreference='Stop'
 $secret=Join-Path $PSScriptRoot '../../desktop/.release-secrets/ed25519.dpapi'
 $secure=(Get-Content -LiteralPath $secret -Raw).Trim() | ConvertTo-SecureString

@@ -1,3 +1,29 @@
+# Media Downloader 2.0.0 출시 준비 결과
+
+Windows x64 · 앱 2.0.0 · PE 파일 버전 2.0.0.30003 · Burn/MSI 2.0.30003. GitHub에는 게시하지 않았다. 배포 파일은 artifacts/stable 안의 아래 두 파일과 winui-update.json, winui-update.json.sig, SHA256SUMS.txt다. wixpdb와 하위 폴더는 제외한다.
+
+| 파일 | 바이트 | SHA-256 |
+|---|---:|---|
+| Media-Downloader-Setup-2.0.0-x64.exe | 275969058 | 2fe1cfec60fcf18b9d005529a578e366a95eadd21e70e53c031d86d92d6335c4 |
+| Media-Downloader-WinUI-2.0.0-x64.zip | 240349289 | 01a6ac5e5904949396522e84a38474a95ba8a4c57fd9508083f9f048eea52b43 |
+
+## 로컬 검증
+
+- 앱과 설치기 버전 및 창 제목 정리. 기존 프로필 경로는 설정 보존을 위해 유지했다. 포터블과 업데이트 후 앱 모두 실제 창에서 Media Downloader 및 2.0.0을 확인했다. 전경 창 조건을 충족하지 못해 최종 화면 캡처 및 디자인 육안 검토는 미완료다.
+- 첫 설치기에서 낮은 PE 버전 때문에 Windows Installer가 앱 EXE와 DLL 설치를 건너뛰었다. 파일 버전을 높이고 재빌드했으며 재발 방지를 위해 두 파일의 버전 검사도 빌드 스크립트에 추가했다.
+- 최종 ZIP 압축 해제 및 실행, rc01(2.0.30002)에서 서명 검증된 설치기로 로컬 업데이트 인계, 재실행, 경로와 바로가기 유지, 제거 및 테스트 설정 JSON 해시 보존을 확인했다. ZIP과 업데이트 설치본에서 각각 528개 파일의 SHA-256을 빌드 원본과 비교했다. 테스트 설치는 제거했다.
+- Ed25519 매니페스트 검증, 설치형과 포터블 SHA-256, 잘못된 서명·파일 거부, 취소, 비공개 초안 제외를 로컬 응답으로 검증했다. 서명 키는 기존 DPAPI 저장본을 사용했고 배포 파일에 포함하지 않았다. 별도 백업·복원은 미검증이다.
+- 내부 파일 버전 수정 전 동일 앱 로직으로 URL, 대기열 복구, 작업 취소, MP3 128/192, CPU 및 Intel QSV 변환, MP4 3종 스트림 해시 보존(4K60 HDR 포함), Electron 형식 샘플 가져오기·중복 제거·원본 보존·실패 복구를 확인했다. NVIDIA 및 AMD는 런타임을 사용할 수 없었다.
+- 로컬 로그는 artifacts/stable-tests의 checks.log, convert.log, final-upgrade.log, final-remove.log를 참조한다. regression.log의 초기 변환 실패는 입력 파일 준비 후 convert.log에서 재검증했다.
+
+## 배포 전 유의 사항
+
+GitHub에서 v1.2.1 공개 매니페스트와 서명을 받아 동일 공개 키로 확인했다. Electron은 schema 1과 WPF EXE 및 포터블 EXE를 요구한다. WinUI는 schema 2와 별도 이름의 EXE 및 ZIP을 쓴다. Electron 자동 업데이트는 전환 경로로 사용할 수 없으며 v2.0.0이 최신이 되면 구버전의 업데이트 확인이 실패할 수 있다. 수동 병행 설치와 선택적 가져오기를 안내한다. 실제 1.2.1 계정 데이터 이관은 미검증이다.
+
+사용자 보고로 rc01의 Defender 검사에서 문제가 없었다. 최종 2.0.0의 Defender 검사, 인터넷 다운로드 후 SmartScreen, 다른 PC 신규 설치, GitHub의 실제 2.0.0 온라인 업데이트, 설치 중 강제 중단은 미검증이다. EXE는 Authenticode 미서명이다.
+
+---
+
 # Media Downloader 2.0.0-rc01
 
 기준 f77b59d · experimental/winui3 · winui/ 범위. Electron 1.2.1, WPF 설치 프로젝트, Android 및 기존 WinUI 배포본을 보존했다. GitHub 릴리스 게시·푸시 및 정식 출시 결정은 하지 않았다.

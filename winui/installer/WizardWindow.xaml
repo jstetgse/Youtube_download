@@ -20,7 +20,7 @@
    <Image Width="52" Height="52" Source="ms-appx:///brand.svg"/>
    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
     <TextBlock Text="Media Downloader" FontSize="21" FontWeight="SemiBold"/>
-    <TextBlock Text="2.0.0-rc01   ·   Windows x64" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+    <TextBlock Text="2.0.0   ·   Windows x64" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
    </StackPanel>
    <ComboBox x:Name="Theme" Grid.Column="2" AutomationProperties.Name="테마" SelectionChanged="ThemeChanged" VerticalAlignment="Center" MinWidth="110">
     <ComboBoxItem Content="시스템"/><ComboBoxItem Content="라이트"/><ComboBoxItem Content="다크"/>

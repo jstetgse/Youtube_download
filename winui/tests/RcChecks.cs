@@ -12,7 +12,7 @@ static class RcChecks
         {
             var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Media Downloader");
             if(Installation.DefaultFolder()!=folder) throw new Exception("Default folder");
-            var user=new Installation(folder,new Version(2,0,30001),false,false);
+            var user=new Installation(folder,new Version(2,0,30002),false,false);
             Installation.EnsureUserScope(null,false);
             Installation.EnsureUserScope(user,false);
             foreach(var (existing,requested) in new[]{(user with { Machine=true },false),(user,true)})
@@ -21,18 +21,21 @@ static class RcChecks
                 catch(InvalidOperationException) { }
             }
             Console.WriteLine("PASS user default, upgrade scope and machine guards");
-            var handler=new Fixture(Path.GetFullPath(Environment.GetEnvironmentVariable("MD_TEST_ASSETS") ?? "artifacts/per-user"));
+            var handler=new Fixture(Path.GetFullPath(Environment.GetEnvironmentVariable("MD_TEST_ASSETS") ?? "artifacts/stable"));
             using var http=new HttpClient(handler);
             var client=new ReleaseClient(http);
             var versions=new[]{"2.0.0-alpha09","2.0.0-alpha10","2.0.0-beta01","2.0.0-rc01","2.0.0","2.0.1-alpha01"};
             if(!versions.Select(ReleaseClient.Rank).SequenceEqual(versions.Select(ReleaseClient.Rank).Order()))throw new Exception("Order");
-            if(await client.Check(false,true,default)!=null)throw new Exception("Channel");
-            Console.WriteLine("PASS release order and stable channel");
+            var zip=await client.Check(false,false,default);
+            if(zip?.version!="2.0.0" || !zip.asset.name.EndsWith(".zip"))throw new Exception("Channel");
+            var zipPath=await client.Download(zip,root,new InlineProgressInt(),default);
+            if(!File.Exists(zipPath))throw new Exception("Missing portable");
+            Console.WriteLine("PASS release order, stable channel and verified ZIP download");
             handler.Mode="signature";
             try{await client.Check(true,true,default);throw new Exception("signature accepted");}
             catch(InvalidDataException ex){Console.WriteLine("PASS "+ex.Message);}
             handler.Mode="";
-            var update=await client.Check(true,true,default)??throw new Exception("RC missing");
+            var update=await client.Check(false,true,default)??throw new Exception("Stable missing");
             Console.WriteLine($"PASS signed update {update.version}, {update.asset.bytes}");
             var progress=new InlineProgressInt();
             handler.Mode="corrupt";
@@ -81,11 +84,11 @@ static class RcChecks
         {
             var uri=request.RequestUri!;
             HttpContent response;
-            if(uri.Host=="api.github.com")response=new StringContent("""[{"tag_name":"v2.0.0-rc01","draft":false,"prerelease":true}]""");
+            if(uri.Host=="api.github.com")response=new StringContent("""[{"tag_name":"v2.0.1","draft":true,"prerelease":false},{"tag_name":"v2.0.0","draft":false,"prerelease":false}]""");
             else
             {
                 var file=Path.Combine(dir,Path.GetFileName(uri.AbsolutePath));
-                if(file.EndsWith(".exe"))response=Mode=="corrupt"?new ByteArrayContent([0]):new StreamContent(File.OpenRead(file));
+                if(file.EndsWith(".exe") || file.EndsWith(".zip"))response=Mode=="corrupt"?new ByteArrayContent([0]):new StreamContent(File.OpenRead(file));
                 else
                 {
                     var data=File.ReadAllBytes(file);
