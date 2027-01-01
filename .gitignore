@@ -6,3 +6,35 @@ next-env.d.ts
 *.tsbuildinfo
 media-work/
 npm-debug.log*
+
+# Linked Git worktrees
+/.winui-experimental/
+/.winui-manager/
+
+# Android SDK, emulator, build output and personal workspace
+/android/.toolchain/
+/android/.gradle/
+/android/.kotlin/
+/android/**/build/
+/android/artifacts/
+/android/personal/
+/android/local.properties
+__pycache__/
+*.jks
+*.keystore
+signing.properties
+
+# Desktop packaging, bundled tools and signing material
+/desktop/.release-secrets/
+/desktop/dist/
+/desktop/release/
+/desktop/tools-bin/
+/desktop/wpf-setup/bin/
+/desktop/wpf-setup/obj/
+/desktop/wpf-setup/build/
+/desktop/wpf-setup/release/
+/desktop/build/*/
+/desktop/build/*.jsonl
+/desktop/build/*-frame-*.txt
+*.pfx
+*.p12
